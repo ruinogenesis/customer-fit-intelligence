@@ -7,6 +7,7 @@
     python -m cfi_api.rules --project P pause | resume
     python -m cfi_api.rules --project P guardrails [--cap N] [--cap-days D]
         [--quiet HH:MM-HH:MM] [--budget BAHT]
+    python -m cfi_api.rules --project P uplift RULE
 
 seed writes the design doc's six starter rules to rules/{rule_id}, each off
 (its kill switch on), with the half of its customers its first test will
@@ -22,6 +23,8 @@ status. actions lists the engine's latest decisions (T501).
 pause and resume flip the global kill switch, and guardrails shows or
 changes the settings every rule shares (settings/automations, T502); a
 setting not given keeps its value, or the default before anything was set.
+uplift prints a rule's uplift as GET /experiments/{rule_id} gives it (T507),
+read from BigQuery.
 It all runs as you, with Application Default Credentials, as cfi_api.roles
 does.
 
@@ -40,6 +43,8 @@ from typing import Any, Protocol
 from fitcore.documents import RULE_STATUSES, check
 
 from cfi_api.engine import OFF, Guardrails
+from cfi_api.experiments import OUTCOMES, report
+from cfi_api.history import ArmCounts, BigQueryHistory
 
 FIRST_HOLDOUT = 0.5  # a 50/50 test, the first step after dry run
 
@@ -78,6 +83,19 @@ def rule_document(rule: StarterRule, now: datetime) -> dict[str, Any]:
     }
     check("rules", document)
     return document
+
+
+class Experiments(Protocol):
+    """What uplift needs from BigQuery (cfi_api.history)."""
+
+    def experiment(self, rule_id: str, horizon: datetime) -> list[ArmCounts]: ...
+
+
+def bigquery_client(project: str) -> Any:
+    # Imported only when used: it is slow to import.
+    from google.cloud import bigquery
+
+    return bigquery.Client(project=project)
 
 
 class Rules(Protocol):
@@ -143,7 +161,45 @@ def show_guardrails(store: Rules, now: datetime) -> None:
     )
 
 
-def main(argv: Sequence[str] | None = None, *, store: Rules | None = None) -> int:
+def _rate(arm: dict[str, Any]) -> str:
+    if arm["rate"] is None:
+        return f"none known (of {arm['customers']})"
+    return f"{arm['rate']:.1%} ({round(arm['rate'] * arm['known'])} of {arm['known']})"
+
+
+def show_uplift(rule_id: str, arms: list[ArmCounts], now: datetime) -> None:
+    """Print rule_id's uplift as GET /experiments/{rule_id} gives it."""
+    results = report(arms)
+    print(f"{rule_id}, as known at {now:%Y-%m-%d %H:%M} UTC:")
+    if not results:
+        print("  no decisions in BigQuery yet")
+    for result in results:
+        if result["outcome"] == OUTCOMES[0]:
+            mode = "dry run" if result["dry_run"] else "sent"
+            treated = result["treatment"]["customers"]
+            customers = "customer" if treated == 1 else "customers"
+            print(
+                f"  {mode}: {treated} {customers} in treatment,"
+                f" {result['holdout']['customers']} in holdout"
+            )
+        line = (
+            f"    {result['outcome']:12} treatment {_rate(result['treatment'])},"
+            f" holdout {_rate(result['holdout'])}"
+        )
+        if result["uplift"] is not None:
+            line += (
+                f"; uplift {result['uplift'] * 100:+.1f} points"
+                f" (95%: {result['low'] * 100:+.1f} to {result['high'] * 100:+.1f})"
+            )
+        print(line)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    store: Rules | None = None,
+    history: Experiments | None = None,
+) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m cfi_api.rules", description="The automation rules (T406)."
     )
@@ -165,6 +221,8 @@ def main(argv: Sequence[str] | None = None, *, store: Rules | None = None) -> in
     guardrails.add_argument("--cap-days", type=int, help="over this many days")
     guardrails.add_argument("--quiet", type=_quiet, help="quiet hours, HH:MM-HH:MM")
     guardrails.add_argument("--budget", type=int, help="whole baht per local day")
+    uplift = commands.add_parser("uplift", help="a rule's uplift, from BigQuery")
+    uplift.add_argument("rule_id")
     args = parser.parse_args(argv)
 
     if store is None:
@@ -176,9 +234,20 @@ def main(argv: Sequence[str] | None = None, *, store: Rules | None = None) -> in
         from cfi_api.firestore_store import FirestoreStore
 
         store = FirestoreStore(firestore.Client(project=args.project))
+    if history is None and args.command == "uplift":
+        if not args.project:
+            print("Give --project, the project with BigQuery.", file=sys.stderr)
+            return 2
+        history = BigQueryHistory(bigquery_client(args.project))
 
     try:
         now = datetime.now(UTC)
+        if args.command == "uplift":
+            assert history is not None
+            if args.rule_id not in {rule["rule_id"] for rule in store.list_rules()}:
+                raise KeyError(f"there is no rule {args.rule_id!r}")
+            show_uplift(args.rule_id, history.experiment(args.rule_id, now), now)
+            return 0
         if args.command == "actions":
             for action in store.list_actions(args.limit):
                 line = (

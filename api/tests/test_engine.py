@@ -29,6 +29,7 @@ def scoring(
     """A scoring as the engine reads it: quadrant and fee load's share of fit."""
     entry: dict[str, Any] = {
         "order_id": order_id,
+        "at": T0 - timedelta(minutes=5),
         "quadrant": quadrant,
         "contributions": {"fit": {"x3": fee}},
     }
@@ -140,6 +141,7 @@ def test_a_rule_that_fires_is_logged_as_an_action() -> None:
             "channel": "voucher",
             "dry_run": True,
             "decided_at": T0,
+            "trigger_at": T0 - timedelta(minutes=5),  # the scored event
             "cost": 4_000,
             "send_at": T0,  # 13:00 in Bangkok: not quiet hours
             "outcome": None,
@@ -509,6 +511,7 @@ def test_the_sweep_logs_a_win_back_once_per_quiet_spell() -> None:
             "channel": "voucher",
             "dry_run": True,
             "decided_at": T0,
+            "trigger_at": T0,  # the sweep itself
             "cost": 5_000,
             "send_at": T0,
             "outcome": None,
@@ -744,7 +747,7 @@ def issued(
 ) -> dict[str, Any]:
     """orders/{order_id} as decide_on_issue reads it, with issues (late if
     none are given)."""
-    reported = [{"issue_type": t, "reported_at": T0} for t in issues or ("late",)]
+    reported = [{"issue_type": t, "at": T0} for t in issues or ("late",)]
     return {"order_id": order_id, "customer_id": customer_id, "issues": reported}
 
 

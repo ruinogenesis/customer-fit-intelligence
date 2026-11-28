@@ -116,7 +116,22 @@ Run it locally with the reference model, from the repo root:
       python -m cfi_api.rules --project cfi-dev-th26 guardrails
       python -m cfi_api.rules --project cfi-dev-th26 pause
       python -m cfi_api.rules --project cfi-dev-th26 resume
+      python -m cfi_api.rules --project cfi-dev-th26 uplift fee-sensitivity
 
+- Uplift (T507): `GET /api/v1/experiments/{rule_id}` (every staff role)
+  gives a rule's uplift, treatment against holdout, on `reorder_14d` and
+  `churn_30d`, for its dry-run decisions and, once it acts, its sent ones.
+  Each customer counts once, by their first decision of the rule, as the
+  arms are drawn per customer; a decision's 14 and 30 days count from
+  `trigger_at`, when what it decided on happened (the scored or reported
+  event, or the sweep), so simulated history measures as real history does.
+  Per arm: customers, how many have the outcome known, and its rate; then
+  the uplift (treatment's rate less holdout's: good above 0 for
+  `reorder_14d`, below 0 for `churn_30d`) with a 95% interval (Newcombe's
+  hybrid score interval). A dry run sends nothing, so its arms should
+  differ by chance alone: its intervals should cover 0. It reads BigQuery's
+  `experiments.outcomes` (`bigquery/experiments.sql`); without
+  `CFI_HISTORY`, 503. `python -m cfi_api.rules uplift RULE` prints the same.
 - Rules engine (T501): every saved document goes to the topic `raw-changes`
   with its collection as the attribute `collection` (T306). The push
   subscription `raw-changes-rules` takes the score entries and sends each to
@@ -222,7 +237,11 @@ Every document `POST /events` saves also goes to BigQuery, as a row of
 `raw.changes`: its collection, path, event, the time the API saved it, and
 the document itself as JSON. `bigquery/raw.sql` makes the table, and a view
 per collection holding the latest version of each document: `raw.events`,
-`raw.customers`, `raw.orders` and `raw.scores`.
+`raw.customers`, `raw.orders` and `raw.scores`, and `raw.actions` for the
+rules service's decisions (T507), which it exports the same way: each new
+decision's outbox entry is written with it, and published once it is
+logged. A decision has no event of its own, so its row carries a UUID made
+from its path.
 
 The rows travel as Pub/Sub messages, one per document, to the topic
 `raw-changes`; its BigQuery subscription `raw-changes-bigquery` writes them
@@ -418,3 +437,8 @@ One-time setup of a project (dev: T204, T205 and T208):
     `CFI_HISTORY=bigquery`: grant `cfi-rules` `roles/bigquery.jobUser` on
     the project and `roles/bigquery.dataViewer` on the dataset `features`
     (`GRANT ... ON SCHEMA features`), as for `cfi-api` (step 13).
+21. Uplift (T507), before CI deploys `cfi-rules` with `CFI_TOPIC`: grant
+    `cfi-rules` `roles/pubsub.publisher` on the topic `raw-changes`. Run
+    `bigquery/raw.sql` again (it adds `raw.actions`) and then
+    `bigquery/experiments.sql`, and grant `cfi-api`
+    `roles/bigquery.dataViewer` on the dataset `experiments`.

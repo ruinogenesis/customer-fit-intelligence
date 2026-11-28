@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "notebooks/results/t112_model.json"
 # raw.changes's columns that come from the message (bigquery/raw.sql).
 COLUMNS = ("collection", "path", "event_id", "written_at", "document")
-DATASETS = ("raw", "labels", "features")
+DATASETS = ("raw", "labels", "features", "experiments")
 
 
 def duckdb_sql(path: Path) -> list[str]:

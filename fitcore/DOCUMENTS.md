@@ -136,6 +136,7 @@ One per rule decision, written by the rules service: one decision of one rule, h
 | `channel` | string | one of `push`, `in_app`, `email`, `voucher` | Where it goes |
 | `dry_run` | boolean |  | True if the rule was in dry_run, so nothing was sent |
 | `decided_at` | timestamp |  | When the rule decided |
+| `trigger_at` | timestamp |  | When what it decided on happened: the scored or reported event, or the sweep; uplift's 14 and 30 days count from here (T507) |
 | `cost` | integer | 0 or more | What it spends from the daily budget if sent: a voucher's or credit's worth; 0 for a message (T502) |
 | `send_at` | timestamp |  | When it may go out: at once, or when quiet hours end for a marketing action (T502) |
 | `outcome` | string | one of `delivered`, `opened`, `clicked`, `redeemed`, `failed`; or null | The furthest it got; null until known |
@@ -194,10 +195,10 @@ One per dashboard user, written by admins: a dashboard user (T303).
 
 ## `outbox/{event_id}`
 
-One per event whose changes Pub/Sub does not have yet, written by the API: an event's changes on their way to BigQuery (T306).
+One per event or rule decision whose changes Pub/Sub does not have yet, written by the API and the rules service: changes on their way to BigQuery (T306, T507).
 
 | Field | Type | Values | Meaning |
 | --- | --- | --- | --- |
-| `event_id` | UUID, as text |  | The event that wrote them, as text |
+| `event_id` | UUID, as text |  | The event that wrote them, as text; for a decision, a UUID made from its path |
 | `messages` | list of strings |  | One Pub/Sub message per document the event wrote: a row of raw.changes, as JSON text |
-| `created_at` | timestamp |  | When the API wrote them: each message's written_at |
+| `created_at` | timestamp |  | When they were written: each message's written_at |

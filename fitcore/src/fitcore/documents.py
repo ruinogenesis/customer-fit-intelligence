@@ -431,6 +431,10 @@ class ActionDocument(StrictSchema):
     channel = _choice(CHANNELS, "Where it goes")
     dry_run = _flag("True if the rule was in dry_run, so nothing was sent")
     decided_at = _time("When the rule decided")
+    trigger_at = _time(
+        "When what it decided on happened: the scored or reported event, or the "
+        "sweep; uplift's 14 and 30 days count from here (T507)"
+    )
     cost = _satang(
         "What it spends from the daily budget if sent: a voucher's or credit's "
         "worth; 0 for a message (T502)"
@@ -540,10 +544,14 @@ class UserDocument(StrictSchema):
 # Written in the event's own transaction, and deleted once Pub/Sub has
 # every message (cfi_api.export).
 class OutboxDocument(StrictSchema):
-    """outbox/{event_id}: an event's changes on their way to BigQuery (T306)."""
+    """outbox/{event_id}: changes on their way to BigQuery (T306, T507)."""
 
     event_id = fields.UUID(
-        required=True, metadata={"description": "The event that wrote them, as text"}
+        required=True,
+        metadata={
+            "description": "The event that wrote them, as text; for a decision, a "
+            "UUID made from its path"
+        },
     )
     messages = fields.List(
         fields.String(validate=validate.Length(min=1)),
@@ -554,7 +562,7 @@ class OutboxDocument(StrictSchema):
             "a row of raw.changes, as JSON text"
         },
     )
-    created_at = _time("When the API wrote them: each message's written_at")
+    created_at = _time("When they were written: each message's written_at")
 
 
 # --- The registry ---
@@ -606,8 +614,8 @@ COLLECTIONS: Mapping[str, Collection] = {
     "outbox": Collection(
         "outbox/{event_id}",
         OutboxDocument,
-        "event whose changes Pub/Sub does not have yet",
-        "the API",
+        "event or rule decision whose changes Pub/Sub does not have yet",
+        "the API and the rules service",
     ),
 }
 

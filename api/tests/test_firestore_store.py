@@ -401,6 +401,7 @@ def test_rule_status_and_actions_in_firestore() -> None:
         "channel": "push",
         "dry_run": True,
         "decided_at": newest,
+        "trigger_at": newest,
         "cost": 0,
         "send_at": newest,
         "outcome": None,
@@ -417,6 +418,7 @@ def test_rule_status_and_actions_in_firestore() -> None:
     store.set_rule_status("fee-sensitivity", "dry_run", T0)
     entry = {
         "order_id": f"ord_{tag}",
+        "at": T0,
         "quadrant": "product",
         "contributions": {"fit": {"x3": -0.2}},
     }
@@ -453,6 +455,7 @@ def test_the_guardrails_in_firestore() -> None:
             "channel": "voucher",
             "dry_run": True,
             "decided_at": at,
+            "trigger_at": at,
             "cost": 4_000,
             "send_at": at,
             "outcome": None,
@@ -541,3 +544,42 @@ def test_a_rule_reads_the_customers_history_in_firestore() -> None:
     finally:
         store.set_rule_status("brand-to-lovemark", "off", T0)
     assert [a["action_id"] for a in decided] == [f"brand-to-lovemark--ord_{tag}_1"]
+
+
+@needs_emulator
+def test_a_decision_and_its_outbox_entry_are_written_together_in_firestore() -> None:
+    from cfi_api.export import action_entry
+    from cfi_api.firestore_store import FirestoreStore
+
+    client = firestore.Client(project="demo-cfi")
+    store = FirestoreStore(client, outbox=True)
+    tag = uuid.uuid4().hex[:8]
+
+    def action(n: int) -> dict[str, Any]:
+        return {
+            "action_id": f"r-{tag}--ord_{n}",
+            "rule_id": f"r-{tag}",
+            "customer_id": f"cust_{tag}",
+            "arm": "holdout",
+            "channel": "push",
+            "dry_run": True,
+            "decided_at": T0,
+            "trigger_at": T0,
+            "cost": 0,
+            "send_at": T0,
+            "outcome": None,
+        }
+
+    # With a budget, in the decision's transaction (T502); without, a batch.
+    assert store.add_action(action(1), day="2099-12-30", budget=10_000)
+    assert store.add_action(action(2))
+    assert not store.add_action(action(1), day="2099-12-30", budget=10_000)
+    assert not store.add_action(action(2))
+    for n in (1, 2):
+        entry = action_entry(action(n))
+        saved = client.document(f"outbox/{entry.event_id}")
+        found = saved.get().to_dict()
+        assert found is not None
+        assert found["messages"] == list(entry.messages)
+        store.sent(entry.event_id)
+        assert not saved.get().exists

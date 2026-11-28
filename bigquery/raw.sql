@@ -57,3 +57,11 @@ SELECT path, event_id, written_at, document
 FROM raw.changes
 WHERE collection = 'scores'
 QUALIFY ROW_NUMBER() OVER (PARTITION BY path ORDER BY written_at DESC) = 1;
+
+-- The rules service's decisions (T507), which it exports as the API exports
+-- what an event saves.
+CREATE OR REPLACE VIEW raw.actions AS
+SELECT path, event_id, written_at, document
+FROM raw.changes
+WHERE collection = 'actions'
+QUALIFY ROW_NUMBER() OVER (PARTITION BY path ORDER BY written_at DESC) = 1;
