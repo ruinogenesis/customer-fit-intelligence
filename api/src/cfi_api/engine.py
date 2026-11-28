@@ -42,6 +42,10 @@ decides once per streak.
 Rules that look back read the customer's History: their orders, newest
 placed first, each with its latest scoring, read only as far as they ask.
 
+An order_issue changes no score, so it brings no scoring: the rules that
+fire on one (ON_ISSUE, so far Service recovery) are asked when the order's
+document changes with an issue on it (decide_on_issue).
+
 Some rules fire on what has not happened, which no scoring brings: the
 daily sweep (T505) asks those (SWEEPS) which customers they fire for, and
 puts each through the same guardrails. Win-back fires for a customer with
@@ -176,7 +180,33 @@ def fad_protection(
     return None
 
 
-# Each rule with logic, by rule_id; the daily sweep has its own (SWEEPS).
+# A rule that fires on an order's issues: the order, as saved, and the
+# rule's numbers in, a Fire or None out.
+IssueLogic = Callable[[Mapping[str, Any], Mapping[str, Any]], Fire | None]
+
+SERVICE_RECOVERY: dict[str, Any] = {}
+
+
+def service_recovery(
+    order: Mapping[str, Any], condition: Mapping[str, Any]
+) -> Fire | None:
+    """An order reports an issue (missing, wrong, cold or late): an apology
+    and a credit, at once. A service rule, so it needs no marketing consent,
+    and neither the frequency cap nor quiet hours hold it; the daily budget
+    still counts it. Once per order: a second issue adds nothing.
+
+    The design's other trigger, an order fidelity gap well below expected,
+    waits for x4 to have a measure (fitcore.scoring).
+    """
+    numbers(condition, SERVICE_RECOVERY)
+    return Fire("voucher") if order["issues"] else None
+
+
+# Each rule that fires on an order's issues, by rule_id (T506).
+ON_ISSUE: dict[str, IssueLogic] = {"service-recovery": service_recovery}
+
+# Each rule with logic for a scoring, by rule_id; the daily sweep has its
+# own (SWEEPS), and so do order issues (ON_ISSUE).
 LOGIC: dict[str, Logic] = {
     "fee-sensitivity": fee_sensitivity,
     "brand-to-lovemark": brand_to_lovemark,
@@ -184,11 +214,13 @@ LOGIC: dict[str, Logic] = {
 }
 
 # What each rule's action is worth, in satang, before its action map: a
-# fee-free delivery is worth about a typical delivery fee, and win-back's
-# voucher 50 baht. A rule not here sends messages, which cost nothing.
+# fee-free delivery is worth about a typical delivery fee; win-back's
+# voucher and service recovery's credit are 50 baht. A rule not here sends
+# messages, which cost nothing.
 ACTIONS: dict[str, dict[str, int]] = {
     "fee-sensitivity": {"value": 4_000},
     "win-back": {"value": 5_000},
+    "service-recovery": {"value": 5_000},
 }
 
 
@@ -620,4 +652,32 @@ def sweep(store: Automations, now: datetime) -> list[dict[str, Any]]:
             )
             if action is not None:
                 decided.append(action)
+    return decided
+
+
+def decide_on_issue(
+    store: Automations, order: Mapping[str, Any], now: datetime
+) -> list[dict[str, Any]]:
+    """An order that reports an issue (T506): ask every rule that is on and
+    fires on issues, and log each decision that passes the guardrails, as
+    decide() does. order is orders/{order_id}, as saved.
+    """
+    run = _Run.start(store, now, order["customer_id"])
+    if run is None:
+        return []
+    decided = []
+    for rule in run.active(ON_ISSUE):
+        try:
+            fire = ON_ISSUE[rule["rule_id"]](order, rule["condition"])
+            worth = cost(rule)
+        except ValueError:
+            logger.exception("Rule %s was skipped: its numbers", rule["rule_id"])
+            continue
+        if fire is None:
+            continue
+        action = run.consider(
+            rule, order["customer_id"], order["order_id"], fire, worth
+        )
+        if action is not None:
+            decided.append(action)
     return decided

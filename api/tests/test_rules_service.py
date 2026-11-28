@@ -1,5 +1,7 @@
-"""T501: the rules service. Pub/Sub pushes each new score entry; the engine
-decides, and the service answers 204, or 500 so Pub/Sub sends it again.
+"""T501: the rules service. Pub/Sub pushes each new score entry, and (T506)
+each change to an order; the engine decides on a scoring, or on an order
+that reports an issue, and the service answers 204, or 500 so Pub/Sub sends
+it again.
 Anything that is not a change message is dropped, as no retry could fix it.
 T505: Cloud Scheduler calls the daily sweep; 200 with how many it decided,
 or 500 so Scheduler tries again.
@@ -72,20 +74,29 @@ def consent_event(customer_id: str, marketing: bool) -> dict[str, Any]:
     }
 
 
-def changes(
-    reference_model: str, store: MemoryStore, consents: tuple[bool, bool] = (True, True)
+def sent(
+    reference_model: str, store: MemoryStore, events: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """The rows two simulated customers' events send, posted through the API
-    into store, each customer saying yes or no to marketing first (T610)."""
+    """The rows of raw.changes that events send, posted through the API into
+    store."""
     app = create_app({"MODEL_PATH": reference_model, "MODEL_VERSION": "t112-sim"})
     app.extensions["cfi_store"] = store
     store.has_outbox = True
     publisher = app.extensions["cfi_publisher"] = MemoryPublisher()
     client = app.test_client()
-    answers = [consent_event(f"sim501-{n:06d}", yes) for n, yes in enumerate(consents)]
-    for event in [*answers, *simulate_events(2, seed=501, days=14.0)]:
+    for event in events:
         assert client.post("/api/v1/events", json=event).status_code in (200, 201)
     return [json.loads(message) for message in publisher.sent]
+
+
+def changes(
+    reference_model: str, store: MemoryStore, consents: tuple[bool, bool] = (True, True)
+) -> list[dict[str, Any]]:
+    """The rows two simulated customers' events send, posted through the API
+    into store, each customer saying yes or no to marketing first (T610)."""
+    answers = [consent_event(f"sim501-{n:06d}", yes) for n, yes in enumerate(consents)]
+    events = [*answers, *simulate_events(2, seed=501, days=14.0)]
+    return sent(reference_model, store, events)
 
 
 def test_every_score_entry_pushed_is_decided_on_once_per_order(
@@ -131,7 +142,7 @@ def test_only_customers_with_marketing_consent_get_decisions(
 def test_other_documents_are_acknowledged_and_left_alone(
     rules_app: Flask, store: MemoryStore
 ) -> None:
-    row = {"collection": "orders", "path": "orders/ord_1", "document": "{}"}
+    row = {"collection": "customers", "path": "customers/c", "document": "{}"}
     assert rules_app.test_client().post("/push", json=envelope(row)).status_code == 204
     assert store.list_actions(10) == []
 
@@ -150,6 +161,9 @@ def test_other_documents_are_acknowledged_and_left_alone(
         envelope(
             {"collection": "scores", "path": "customers/c/scores/e", "document": "x"}
         ),
+        envelope({"collection": "orders", "path": "orders/o/x", "document": "{}"}),
+        envelope({"collection": "orders", "path": "orders/o", "document": "{}"}),
+        envelope({"collection": "orders", "path": "orders/o", "document": "[]"}),
     ],
     ids=[
         "no body",
@@ -161,6 +175,9 @@ def test_other_documents_are_acknowledged_and_left_alone(
         "not a score path",
         "no document",
         "bad document",
+        "not an order path",
+        "an order with no issues list",
+        "an order that is not an object",
     ],
 )
 def test_a_push_that_is_not_a_change_is_dropped_and_logged(
@@ -190,6 +207,48 @@ def test_when_deciding_fails_pub_sub_is_asked_to_send_it_again(
 
     store.list_rules = broken  # type: ignore[method-assign]
     assert rules_app.test_client().post("/push", json=envelope(row)).status_code == 500
+
+
+def test_each_order_that_reports_an_issue_gets_service_recovery_once(
+    rules_app: Flask, store: MemoryStore, reference_model: str
+) -> None:
+    # Three customers, none asked about marketing: service needs no consent.
+    store.set_rule_status("service-recovery", "dry_run", T0)
+    events = list(simulate_events(3, seed=503, days=30.0))
+    issued = {e["payload"]["order_id"] for e in events if e["type"] == "order_issue"}
+    assert len(issued) == 2
+    rows = sent(reference_model, store, events)
+    client = rules_app.test_client()
+    for row in rows + rows:  # every change, pushed twice
+        assert client.post("/push", json=envelope(row)).status_code == 204
+    recovered = [
+        a for a in store.list_actions(100) if a["rule_id"] != "fee-sensitivity"
+    ]
+    assert sorted(a["action_id"] for a in recovered) == sorted(
+        f"service-recovery--{order_id}" for order_id in issued
+    )
+    assert {(a["channel"], a["cost"]) for a in recovered} == {("voucher", 5_000)}
+
+
+def test_an_order_with_no_issue_is_left_unread(
+    rules_app: Flask, store: MemoryStore
+) -> None:
+    def broken() -> list[dict[str, Any]]:
+        raise ConnectionError("Firestore is unreachable")
+
+    store.list_rules = broken  # type: ignore[method-assign]
+    order = {"order_id": "ord_1", "customer_id": "cust_1", "issues": []}
+    row = {
+        "collection": "orders",
+        "path": "orders/ord_1",
+        "document": json.dumps(order),
+    }
+    client = rules_app.test_client()
+    assert client.post("/push", json=envelope(row)).status_code == 204
+    # With an issue it is decided on, so a store that fails asks for it again.
+    order["issues"] = [{"issue_type": "cold", "reported_at": "2026-11-28T06:00:00Z"}]
+    row["document"] = json.dumps(order)
+    assert client.post("/push", json=envelope(row)).status_code == 500
 
 
 def test_the_daily_sweep_decides_and_says_how_many(

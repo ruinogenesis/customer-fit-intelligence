@@ -733,3 +733,68 @@ def test_history_is_read_only_when_a_rule_looks_back_and_once_per_scoring(
     assert calls == []  # neither Brand nor Fad: nothing to look back on
     assert decided_on(store, "brand") == []
     assert calls == ["list_orders", "list_scores"]  # one page each
+
+
+# --- Service recovery: an order reports an issue (T506) ---
+
+
+def issued(
+    order_id: str = "ord_1", customer_id: str = "cust_1", *issues: str
+) -> dict[str, Any]:
+    """orders/{order_id} as decide_on_issue reads it, with issues (late if
+    none are given)."""
+    reported = [{"issue_type": t, "reported_at": T0} for t in issues or ("late",)]
+    return {"order_id": order_id, "customer_id": customer_id, "issues": reported}
+
+
+def test_service_recovery_credits_an_order_that_reports_an_issue() -> None:
+    store = store_with(service_recovery="dry_run")
+    consent(store, "cust_1", None)  # never asked: service needs no consent
+    decided = engine.decide_on_issue(store, issued(), BANGKOK_EVENING)
+    assert [
+        (a["action_id"], a["channel"], a["cost"], a["send_at"]) for a in decided
+    ] == [
+        ("service-recovery--ord_1", "voucher", 5_000, BANGKOK_EVENING)
+    ]  # at once, even in quiet hours
+    # A second issue on the same order adds nothing.
+    again = issued("ord_1", "cust_1", "late", "cold")
+    assert engine.decide_on_issue(store, again, BANGKOK_EVENING) == []
+    assert engine.service_recovery({"issues": []}, {}) is None
+
+
+def test_the_frequency_cap_spares_service_recovery() -> None:
+    store = store_with(service_recovery="dry_run", fee_sensitivity="dry_run")
+    guard(store, cap_actions=1)
+    assert len(decide(store, scoring(), T0)) == 1  # cust_1 is at the cap now
+    decided = engine.decide_on_issue(store, issued(), T0)
+    assert [a["rule_id"] for a in decided] == ["service-recovery"]
+
+
+def test_the_daily_budget_counts_service_recovery(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = store_with(service_recovery="dry_run")
+    guard(store, daily_budget=10_000)  # 100 baht: two 50-baht credits
+    treated = customers_in("treatment", 3, "service-recovery")
+    with caplog.at_level(logging.INFO, logger="cfi_api.engine"):
+        decided = [
+            a["customer_id"]
+            for n, customer in enumerate(treated)
+            for a in engine.decide_on_issue(store, issued(f"ord_{n}", customer), T0)
+        ]
+    assert decided == treated[:2]
+    assert store.spent_on("2026-11-28") == 10_000
+    held = f"service-recovery held back for {treated[2]}: daily budget (2026-11-28)"
+    assert held in caplog.text
+
+
+def test_service_recovery_takes_no_numbers(caplog: pytest.LogCaptureFixture) -> None:
+    store = store_with(service_recovery="dry_run")
+    path = "rules/service-recovery"
+    store.documents[path] = {**store.documents[path], "condition": {"issues": 2}}
+    with caplog.at_level(logging.ERROR, logger="cfi_api.engine"):
+        assert engine.decide_on_issue(store, issued(), T0) == []
+    assert "Rule service-recovery was skipped" in caplog.text
+    store.set_rule_status("service-recovery", "off", T0)
+    store.documents[path] = {**store.documents[path], "condition": {}}
+    assert engine.decide_on_issue(store, issued(), T0) == []  # its kill switch
