@@ -176,9 +176,11 @@ def show_uplift(rule_id: str, arms: list[ArmCounts], now: datetime) -> None:
     for result in results:
         if result["outcome"] == OUTCOMES[0]:
             mode = "dry run" if result["dry_run"] else "sent"
+            treated = result["treatment"]["customers"]
+            customers = "customer" if treated == 1 else "customers"
             print(
-                f"  {mode}: {result['treatment']['customers']} customers in"
-                f" treatment, {result['holdout']['customers']} in holdout"
+                f"  {mode}: {treated} {customers} in treatment,"
+                f" {result['holdout']['customers']} in holdout"
             )
         line = (
             f"    {result['outcome']:12} treatment {_rate(result['treatment'])},"

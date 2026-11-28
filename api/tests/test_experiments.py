@@ -257,6 +257,9 @@ def test_the_uplift_command_prints_the_same_report(
     assert lines[2].startswith("    reorder_14d  treatment ")
     assert "; uplift " in lines[2] and "(95%: " in lines[2]
     assert lines[3].startswith("    churn_30d    treatment ")
+    one = [ArmCounts(True, "treatment", 1, 1, 1, 1, 0)]
+    rules.show_uplift("fee-sensitivity", one, datetime(2026, 11, 29, tzinfo=UTC))
+    assert "  dry run: 1 customer in treatment, 0 in holdout" in capsys.readouterr().out
     assert rules.main(["uplift", "win-back"], store=store, history=history) == 0
     assert "no decisions in BigQuery yet" in capsys.readouterr().out
     assert rules.main(["uplift", "nothing"], store=store, history=history) == 1
