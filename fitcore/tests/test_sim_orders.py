@@ -275,6 +275,61 @@ def test_order_columns_are_ready_for_a_table() -> None:
     assert set(cols["incident"]) <= {"none", *INCIDENTS}
 
 
+def orders_of(orders: Orders, customer_id: str) -> list[int]:
+    return [i for i, c in enumerate(orders.customer_ids) if c == customer_id]
+
+
+def test_a_message_changes_only_what_its_customer_does_after_it() -> None:
+    profiles = simulate_profiles(20, seed=1)
+    before = simulate_orders(profiles, seed=9)
+    who = profiles[3].customer_id
+    mine = orders_of(before, who)
+    assert len(mine) >= 3
+    # Messaged as order 2 is placed: the same draws, so nothing up to it
+    # moves, and the next order comes in half the wait (message_effect 0.5).
+    after = simulate_orders(
+        profiles, seed=9, messaged={(who, 2): before.placed_at[mine[1]]}
+    )
+    theirs = orders_of(after, who)
+    for i, j in zip(mine[:2], theirs[:2], strict=True):
+        assert after.placed_at[j] == before.placed_at[i]
+        assert np.array_equal(after.measured[j], before.measured[i])
+    gap_before = before.placed_at[mine[2]] - before.placed_at[mine[1]]
+    gap_after = after.placed_at[theirs[2]] - after.placed_at[theirs[1]]
+    assert gap_after / gap_before == pytest.approx(0.5)
+    others = [i for i, c in enumerate(before.customer_ids) if c != who]
+    assert [
+        after.placed_at[i] for i, c in enumerate(after.customer_ids) if c != who
+    ] == [before.placed_at[i] for i in others]
+
+
+def test_only_the_wait_left_after_the_message_is_cut() -> None:
+    profiles = simulate_profiles(20, seed=1)
+    before = simulate_orders(profiles, seed=9)
+    who = profiles[3].customer_id
+    second, third = (before.placed_at[i] for i in orders_of(before, who)[1:3])
+    sent = second + (third - second) / 2
+    after = simulate_orders(profiles, seed=9, messaged={(who, 2): sent})
+    assert after.placed_at[orders_of(after, who)[2]] == sent + (third - sent) / 2
+    # A message that comes after the next order moves nothing.
+    late = simulate_orders(profiles, seed=9, messaged={(who, 2): third})
+    assert late.placed_at[orders_of(late, who)[2]] == third
+
+
+def test_a_message_cuts_the_chance_of_stopping_after_its_order() -> None:
+    profiles = simulate_profiles(30, seed=1)
+    certain = replace(sim_outcomes.DEFAULT_OUTCOMES, churn_base=50.0)
+    stop = simulate_orders(profiles, seed=9, outcomes=certain)
+    assert all(stop.stopped) and stop.order_numbers == (1,) * len(stop)
+    heeded = replace(certain, message_effect=1.0)
+    first = {(c, 1): START for c in stop.customer_ids}
+    stay = simulate_orders(profiles, seed=9, outcomes=heeded, messaged=first)
+    assert not any(
+        s for s, n in zip(stay.stopped, stay.order_numbers, strict=True) if n == 1
+    )
+    assert set(stay.order_numbers) == {1, 2}  # each stops after an unmessaged second
+
+
 def test_days_must_be_positive() -> None:
     with pytest.raises(ValueError, match="days"):
         simulate_orders(simulate_profiles(1, seed=1), seed=1, days=0.0)

@@ -309,3 +309,29 @@ def test_replayed_consent_ends_on_each_customers_last_answer() -> None:
     for cid, marketing in last.items():
         consent = customers[cid].consent
         assert consent is not None and consent.marketing is marketing
+
+
+def test_a_messaged_order_changes_only_its_customers_later_events() -> None:
+    # T509: a rule's message about an order moves what that customer does next.
+    run = events()
+    orders = by_order(run)
+    customer = min(oid.rsplit("-", 1)[0] for oid in orders)
+    theirs = sorted(oid for oid in orders if oid.startswith(customer + "-"))
+    assert len(theirs) >= 3
+    sent = when(orders[theirs[1]]["order_placed"])
+    moved = simulate_events(CUSTOMERS, SEED, DAYS, messaged={theirs[1]: sent})
+    mine = [e for e in moved if e["customer_id"] == customer]
+    before = [e for e in run if e["customer_id"] == customer]
+    placed = [e for e in mine if e["type"] == "order_placed"]
+    cut = when(placed[2])
+    assert [e for e in mine if when(e) < cut] == [e for e in before if when(e) < cut]
+    assert placed[2] != [e for e in before if e["type"] == "order_placed"][2]
+    assert [e for e in moved if e["customer_id"] != customer] == [
+        e for e in run if e["customer_id"] != customer
+    ]
+
+
+def test_a_messaged_id_must_be_an_order_of_the_run() -> None:
+    for bad in ("sim4-000001-002", f"sim{SEED}-{CUSTOMERS:06d}-001", f"sim{SEED}-x-1"):
+        with pytest.raises(ValueError, match="not an order id"):
+            simulate_events(CUSTOMERS, SEED, DAYS, messaged={bad: START})

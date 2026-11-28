@@ -292,6 +292,7 @@ def simulate_orders(
     truth: TrueModel = DEFAULT_TRUTH,
     outcomes: TrueOutcomes = DEFAULT_OUTCOMES,
     items: TrueItems = DEFAULT_ITEMS,
+    messaged: Mapping[tuple[str, int], datetime] | None = None,
 ) -> Orders:
     """Every profile's order history from start, for the given number of days.
 
@@ -301,7 +302,11 @@ def simulate_orders(
     order update those baselines. The order's true fit then decides what
     happens next (fitcore.sim_outcomes): maybe a survey question, maybe the
     customer stops for good, and otherwise how long until the next order,
-    around days_between_orders.
+    around days_between_orders. After an order in messaged (the profile's
+    customer_id and the order's number, with when a rule messaged them about
+    it), the message cuts that chance, and what is left of that wait from
+    the message on, by outcomes.message_effect (T509). Nothing moves before
+    the message: the same random draws are made either way.
 
     A surveyed order gets one question, the customer's next in the QUESTIONS
     rotation, which starts at a different question for each customer: NPS is
@@ -336,6 +341,9 @@ def simulate_orders(
         mine: list[datetime] = []
         surveys = 0
         while at < end:
+            number = len(mine) + 1
+            message = (messaged or {}).get((profile.customer_id, number))
+            heeded = 1.0 if message is None else 1.0 - outcomes.message_effect
             values, incident = draw_order(profile, rng)
             expect = {"x1": profile.promise}
             for key, prior in PRIORS.items():
@@ -349,13 +357,13 @@ def simulate_orders(
             if rng.random() < outcomes.survey_rate:
                 question = QUESTIONS[(position + surveys) % len(QUESTIONS)]
                 surveys += 1
-            stopped = rng.random() < churn_chance(score, outcomes)
+            stopped = rng.random() < churn_chance(score, outcomes) * heeded
             if question == "nps":
                 answer = nps_answer(score, rng, outcomes)
             elif question is not None:
                 answer = item_answer(latent[question][0], rng, items)
             ids.append(profile.customer_id)
-            numbers.append(len(mine) + 1)
+            numbers.append(number)
             times.append(at)
             mine.append(at)
             incidents.append(incident)
@@ -369,7 +377,10 @@ def simulate_orders(
             if stopped:
                 break
             wait = profile.days_between_orders * wait_factor(score, outcomes)
-            at += timedelta(days=rng.exponential(wait))
+            following = at + timedelta(days=rng.exponential(wait))
+            if message is not None and following > message:
+                following = message + (following - message) * heeded
+            at = following
         reorders += _labels(mine, end, REORDER_WINDOW, if_quiet=False)
         churns += _labels(mine, end, CHURN_WINDOW, if_quiet=True)
     gap_table = _table(gaps)

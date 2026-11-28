@@ -13,9 +13,9 @@ import pytest
 from fitcore.sim_events import simulate_events
 from flask import Flask
 
-from cfi_api import create_app, fake_orders
+from cfi_api import create_app, fake_orders, respond
 from cfi_api.access import KEY_HEADER
-from cfi_api.fake_orders import Refused, Send, http_sender, replay
+from cfi_api.fake_orders import Refused, Send, http_sender, live_version, replay
 from cfi_api.store import MemoryStore
 
 DAY0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -153,10 +153,19 @@ def test_speed_must_be_positive(speed: float) -> None:
 
 @pytest.fixture
 def server() -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    """A local HTTP server that answers 409 to order_issue and 201 to the rest."""
+    """A local HTTP server that answers 409 to order_issue and 201 to the rest,
+    and a health check (GET) with the reference model's version."""
     received: list[dict[str, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            received.append({"path": self.path})
+            data = b'{"status": "ok", "model_version": "t112-sim"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             received.append(
@@ -443,3 +452,66 @@ def test_main_passes_the_write_key_from_the_flag_or_the_environment(
     base = ["--customers", "1", "--days", "7", "--speed", "1e6"]
     assert fake_orders.main(base + argv) == 0
     assert keys == [expected]
+
+
+def test_live_version_reads_the_apis_health_check(
+    server: tuple[str, list[dict[str, Any]]],
+) -> None:
+    url, received = server
+    assert live_version(url) == "t112-sim"
+    assert received == [{"path": "/api/v1/health"}]
+
+
+def test_main_sends_customers_who_respond_when_asked(
+    app: Flask, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # T509: the run comes from cfi_api.respond, checked against the API's model.
+    worked_out = simulate_events(3, seed=1, days=14.0, consent=True)
+    asked: list[tuple[Any, ...]] = []
+
+    def respond_(
+        *args: Any, **kwargs: Any
+    ) -> tuple[list[dict[str, Any]], dict[str, datetime]]:
+        asked.append((*args, kwargs["model_path"], kwargs["model_version"]))
+        return worked_out, {"sim1-000000-001": DAY0}
+
+    sent: list[dict[str, Any]] = []
+    send = client_sender(app)
+
+    def sender(url: str, key: str | None = None, timeout: float = 10.0) -> Send:
+        def recording(event: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            sent.append(event)
+            return send(event)
+
+        return recording
+
+    monkeypatch.setattr(respond, "respond", respond_)
+    monkeypatch.setattr(fake_orders, "live_version", lambda url: "t112-sim")
+    monkeypatch.setattr(fake_orders, "http_sender", sender)
+    argv = ["--customers", "3", "--days", "14", "--speed", "1e6", "--consent"]
+    assert fake_orders.main([*argv, "--respond", "fad-protection"]) == 0
+    assert asked == [(3, 1, 14.0, "fad-protection", fake_orders.MODEL, "t112-sim")]
+    assert sent == worked_out
+    out = capsys.readouterr().out
+    assert "1 order messaged, for 1 customer in treatment." in out
+    assert "(seed 1, with consent, responding to fad-protection)" in out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--respond", "fee-sensitivity", "--consent"], ["--respond", "fad-protection"]],
+    ids=["a rule that can't send", "a marketing rule without consent"],
+)
+def test_main_rejects_a_response_that_cannot_happen(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        fake_orders.main(argv)
+    assert stopped.value.code == 2
+
+
+def test_main_stops_when_the_api_scores_with_another_model(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(fake_orders, "live_version", lambda url: "t200")
+    argv = ["--consent", "--respond", "fad-protection", "--speed", "1e6"]
+    assert fake_orders.main(argv) == 1
+    assert "The API scores with t200, not t112-sim" in capsys.readouterr().err

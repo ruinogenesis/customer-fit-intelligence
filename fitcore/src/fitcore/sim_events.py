@@ -35,7 +35,7 @@ simulated: a smaller run's events are all part of a bigger run's.
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any
@@ -44,7 +44,13 @@ import numpy as np
 
 from fitcore.features import INPUTS
 from fitcore.schemas import SCHEMA_VERSION
-from fitcore.sim_orders import DAYS, START, simulate_orders, simulate_profiles
+from fitcore.sim_orders import (
+    DAYS,
+    START,
+    ServiceProfile,
+    simulate_orders,
+    simulate_profiles,
+)
 
 # The share of orders without an incident that get a rating.
 RATING_RATE = 0.3
@@ -235,6 +241,22 @@ def _order_events(
     return events
 
 
+def _order_key(
+    order_id: str, seed: int, profiles: Sequence[ServiceProfile]
+) -> tuple[str, int]:
+    """An order id of this run, as simulate_orders numbers it: the profile's
+    customer_id and the order's number."""
+    customer, _, number = order_id.removeprefix(f"sim{seed}-").rpartition("-")
+    if (
+        order_id.startswith(f"sim{seed}-")
+        and customer.isdigit()
+        and number.isdigit()
+        and int(customer) < len(profiles)
+    ):
+        return profiles[int(customer)].customer_id, int(number)
+    raise ValueError(f"{order_id!r} is not an order id of this run's customers")
+
+
 def simulate_events(
     customers: int,
     seed: int,
@@ -242,6 +264,7 @@ def simulate_events(
     *,
     plant: bool = False,
     consent: bool = False,
+    messaged: Mapping[str, datetime] | None = None,
 ) -> list[dict[str, Any]]:
     """The raw events of `customers` simulated customers over `days` days.
 
@@ -250,10 +273,23 @@ def simulate_events(
     plant, PLANTED restaurants and couriers take most of their incidents
     (T315). With consent, every customer who orders also answers the
     marketing consent question at sign-up, and some withdraw it (T610).
-    Raises ValueError if customers is below 1 or days is not positive.
+    messaged: the order ids a rule messaged their customer about, each with
+    when, which changes what those customers do next (T509,
+    fitcore.sim_orders). Raises
+    ValueError if customers is below 1, days is not positive, or a messaged
+    id is not an order id of this run's customers.
     """
     profiles = simulate_profiles(customers, seed)
-    orders = simulate_orders(profiles, seed, start=START, days=days)
+    orders = simulate_orders(
+        profiles,
+        seed,
+        start=START,
+        days=days,
+        messaged={
+            _order_key(order_id, seed, profiles): at
+            for order_id, at in (messaged or {}).items()
+        },
+    )
     position = {profile.customer_id: i for i, profile in enumerate(profiles)}
     promise = {profile.customer_id: profile.promise for profile in profiles}
     timed: list[tuple[datetime, dict[str, Any]]] = []

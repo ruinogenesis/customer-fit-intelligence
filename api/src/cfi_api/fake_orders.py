@@ -10,8 +10,10 @@ days, in about a minute. Sending the same run again changes nothing, as
 every event comes back as already received, so a stopped run can be resumed
 by starting it again. A new --seed adds new customers; --plant gives most of some incidents to a
 few restaurants and couriers (T315); --consent has every customer answer the
-marketing consent question at sign-up, and some withdraw it later (T610).
-Uses only the standard library to talk HTTP.
+marketing consent question at sign-up, and some withdraw it later (T610);
+--respond RULE has customers respond to that rule's messages, worked out
+before sending (cfi_api.respond, T509). Uses only the standard library to
+talk HTTP.
 
 An API with a write key (on Cloud Run, T205) needs it as --key, or in the
 environment as CFI_WRITE_KEY. A dropped connection is retried, and so is an
@@ -39,6 +41,8 @@ from cfi_api.access import KEY_HEADER
 Send = Callable[[Mapping[str, Any]], tuple[int, str]]
 
 DAY = timedelta(days=1)
+MODEL = "notebooks/results/t112_model.json"  # the reference model, from the repo root
+MODEL_VERSION = "t112-sim"
 REPORT_EVERY = 7  # simulated days between progress lines
 RETRIES = 2  # more tries after a dropped connection or a busy answer
 PAUSE = 0.5  # seconds before the first retry, more before later ones
@@ -124,6 +128,14 @@ def _dropped(err: OSError) -> bool:
     return isinstance(reason, ConnectionError) and not isinstance(
         reason, ConnectionRefusedError
     )
+
+
+def live_version(url: str, timeout: float = 10.0) -> str | None:
+    """The model version the API at url scores with, as /health reports it."""
+    endpoint = url.rstrip("/") + "/api/v1/health"
+    with urllib.request.urlopen(endpoint, timeout=timeout) as response:
+        found: str | None = json.loads(response.read())["model_version"]
+    return found
 
 
 def _when(event: Mapping[str, Any]) -> datetime:
@@ -225,6 +237,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="ask every customer for marketing consent at sign-up; some say no, "
         "and some withdraw it later (fitcore.sim_events.CONSENT_RATE)",
     )
+    parser.add_argument(
+        "--respond",
+        metavar="RULE",
+        help="customers respond to this rule's messages; the API must have only "
+        "it acting, as test or live (cfi_api.respond)",
+    )
+    parser.add_argument(
+        "--model",
+        default=MODEL,
+        help="with --respond, the model the API scores with (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--model-version",
+        default=MODEL_VERSION,
+        help="that model's version, as the API's /health reports it "
+        "(default: %(default)s)",
+    )
     args = parser.parse_args(argv)
     if args.customers < 1:
         parser.error("--customers must be at least 1")
@@ -232,11 +261,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--days must be positive")
     if not args.speed > 0:
         parser.error("--speed must be positive")
-    events = simulate_events(
-        args.customers, args.seed, args.days, plant=args.plant, consent=args.consent
-    )
+    if args.respond is None:
+        events = simulate_events(
+            args.customers, args.seed, args.days, plant=args.plant, consent=args.consent
+        )
+    else:
+        found = responding(args, parser)
+        if found is None:
+            return 1
+        events = found
     planted = ", planted" if args.plant else ""
     planted += ", with consent" if args.consent else ""
+    planted += f", responding to {args.respond}" if args.respond else ""
     print(
         f"Sending {len(events)} events from {args.customers} customers' first "
         f"{args.days:g} days (seed {args.seed}{planted}) to {args.url}, "
@@ -263,6 +299,60 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
     print(f"Done: {_summary(counts)}.")
     return 0
+
+
+def responding(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> list[dict[str, Any]] | None:
+    """The run's events with its customers responding to args.respond (T509),
+    or None, having said why, when the API scores with another model."""
+    # Imported only here: it loads the whole API, which plain runs don't need.
+    from cfi_api import respond, rules
+
+    if args.respond not in respond.RESPONDING:
+        parser.error(f"--respond must be one of {', '.join(respond.RESPONDING)}")
+    kinds = {rule.rule_id: rule.kind for rule in rules.STARTER_RULES}
+    if kinds[args.respond] == "marketing" and not args.consent:
+        parser.error(
+            f"--respond {args.respond} needs --consent: it is a marketing "
+            "rule, which decides nothing for a customer never asked"
+        )
+    try:
+        live = live_version(args.url)
+    except (OSError, ValueError, KeyError) as err:
+        print(f"Cannot read {args.url}'s model version ({err}).", file=sys.stderr)
+        return None
+    if live != args.model_version:
+        print(
+            f"The API scores with {live}, not {args.model_version}: its decisions "
+            "would not be the ones worked out here. Give --model and "
+            "--model-version for its model.",
+            file=sys.stderr,
+        )
+        return None
+    print(
+        f"Working out who responds to {args.respond}, with only it acting, as "
+        f"test, and model {args.model_version}."
+    )
+    events, messaged = respond.respond(
+        args.customers,
+        args.seed,
+        args.days,
+        args.respond,
+        model_path=args.model,
+        model_version=args.model_version,
+        plant=args.plant,
+        consent=args.consent,
+    )
+    who = len({respond.customer_of(o) for o in messaged})
+    orders = "order" if len(messaged) == 1 else "orders"
+    customers = "customer" if who == 1 else "customers"
+    print(
+        f"{len(messaged)} {orders} messaged, for {who} {customers} in treatment. "
+        f"The API decides the same only with {args.respond} the only rule "
+        "acting, as test or live."
+    )
+    return events
 
 
 if __name__ == "__main__":
