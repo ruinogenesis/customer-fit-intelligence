@@ -220,7 +220,7 @@ def test_a_customers_orders_come_newest_first(client: FlaskClient) -> None:
         assert ranks == sorted(ranks, reverse=True)
 
 
-@pytest.mark.parametrize("tail", ["", "/scores", "/orders"])
+@pytest.mark.parametrize("tail", ["", "/scores", "/orders", "/actions"])
 @pytest.mark.parametrize("customer_id", ["nobody", "__name__", ".."])
 def test_an_unknown_customer_is_404(
     client: FlaskClient, tail: str, customer_id: str
@@ -228,6 +228,50 @@ def test_an_unknown_customer_is_404(
     answer = client.get(f"{API}/customers/{customer_id}{tail}")
     assert answer.status_code == 404
     assert answer.get_json()["code"] == "not_found"
+
+
+def test_a_customers_actions_come_newest_first_with_their_rules_names() -> None:
+    # T504: what the profile lists under Actions received.
+    from cfi_api import rules
+    from cfi_api.engine import Fire, action_document
+    from cfi_api.store import MemoryStore
+
+    client = _app_with_events("memory")
+    store = client.application.extensions["cfi_store"]
+    assert isinstance(store, MemoryStore)
+    rules.seed(store, T0)
+    customer = EVENTS[0]["customer_id"]
+    store.set_rule_status("fad-protection", "test", T0)
+    for n, rule_id in enumerate(("fad-protection", "brand-to-lovemark")):
+        rule = store.documents[f"rules/{rule_id}"]
+        at = T0 + timedelta(hours=n)
+        action = action_document(
+            rule, customer, f"ord_{n}", Fire("in_app"), 0, at, at, at
+        )
+        assert store.add_action(action)
+    # A decision from before T502, with none of the later fields.
+    store.documents["actions/fee-sensitivity--ord_0"] = {
+        "action_id": "fee-sensitivity--ord_0",
+        "rule_id": "fee-sensitivity",
+        "customer_id": customer,
+        "arm": "holdout",
+        "channel": "voucher",
+        "dry_run": True,
+        "decided_at": T0 - timedelta(days=1),
+        "outcome": None,
+    }
+    answer = client.get(f"{API}/customers/{customer}/actions")
+    assert answer.status_code == 200
+    found = answer.get_json()["actions"]
+    assert [(a["rule_id"], a["rule_name"], a["dry_run"]) for a in found] == [
+        ("brand-to-lovemark", "Brand → Lovemark", True),
+        ("fad-protection", "Fad protection", False),
+        ("fee-sensitivity", "Fee sensitivity", True),
+    ]
+    assert found[1]["dispatched_at"] is None and found[1]["channel"] == "in_app"
+    assert "send_at" not in found[2] and "cost" not in found[2]
+    other = EVENTS[-1]["customer_id"]
+    assert client.get(f"{API}/customers/{other}/actions").get_json() == {"actions": []}
 
 
 # --- /matrix ---
@@ -315,6 +359,7 @@ def test_the_reads_are_documented_with_their_sign_in(reference: FlaskClient) -> 
         "/customers/{customer_id}",
         "/customers/{customer_id}/scores",
         "/customers/{customer_id}/orders",
+        "/customers/{customer_id}/actions",
         "/matrix",
     ):
         get = spec["paths"][f"{API}{path}"]["get"]

@@ -1,4 +1,5 @@
-"""GET /customers and one customer's state, scores and orders (T311).
+"""GET /customers and one customer's state, scores and orders (T311), and
+the actions rules decided for them (T504).
 
 The dashboard's reads, for any staff role. Lists come a page at a time:
 ?limit= (default 50, at most 200) and, for the next page, the next_cursor of
@@ -13,10 +14,15 @@ import base64
 import binascii
 import json
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from fitcore.documents import CustomerDocument, OrderDocument, ScoreEntryDocument
+from fitcore.documents import (
+    ActionDocument,
+    CustomerDocument,
+    OrderDocument,
+    ScoreEntryDocument,
+)
 from fitcore.model import QUADRANTS
 from fitcore.schemas import check_id
 from flask.views import MethodView
@@ -154,6 +160,29 @@ class OrderPageSchema(Schema):
     next_cursor = fields.String(required=True, allow_none=True, metadata=NEXT_CURSOR)
 
 
+class ReceivedSchema(ActionDocument):
+    """An action as the profile lists it: the decision, and its rule's name.
+    Decisions logged before a field existed come without it."""
+
+    rule_name = fields.String(
+        required=True, metadata={"description": "The rule's name, as staff call it"}
+    )
+
+
+class ActionListSchema(Schema):
+    actions = fields.List(
+        fields.Nested(ReceivedSchema),
+        required=True,
+        metadata={"description": "The newest decided first, at most 50"},
+    )
+
+
+# The most actions the profile lists: the rules' guardrails keep a customer's
+# far below this (T502), so these are all of them in practice.
+ACTIONS_SHOWN = 50
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def _answer(name: str, page: Page) -> dict[str, Any]:
     cursor = None if page.next is None else encode_cursor(page.next)
     return {name: page.documents, "next_cursor": cursor}
@@ -246,3 +275,28 @@ class CustomerOrders(MethodView):
             customer_id, limit=args["limit"], after=args["cursor"]
         )
         return _answer("orders", page)
+
+
+@blp.route("/customers/<customer_id>/actions")
+class CustomerActions(MethodView):
+    @blp.response(200, ActionListSchema)
+    @blp.alt_response(401, schema=ErrorSchema, description=UNSIGNED)
+    @blp.alt_response(403, schema=ErrorSchema, description=NOT_STAFF)
+    @blp.alt_response(404, schema=ErrorSchema, description=NOT_FOUND)
+    @blp.doc(security=ACCESS["customers.CustomerActions", "GET"].security)
+    def get(self, customer_id: str) -> Any:
+        """What the rules decided for a customer, newest first (T504): dry
+        runs, holdouts, and what was sent or withheld."""
+        _known_customer(customer_id)
+        names = {rule["rule_id"]: rule["name"] for rule in store().list_rules()}
+        found = sorted(
+            store().customer_actions(customer_id, EPOCH),
+            key=lambda action: (action["decided_at"], action["action_id"]),
+            reverse=True,
+        )[:ACTIONS_SHOWN]
+        return {
+            "actions": [
+                {**action, "rule_name": names.get(action["rule_id"], action["rule_id"])}
+                for action in found
+            ]
+        }

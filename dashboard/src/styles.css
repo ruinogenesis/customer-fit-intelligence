@@ -551,12 +551,14 @@ main thead th {
 .overview details :is(th, td):nth-child(n + 2),
 .movement td,
 .ranking > * > tr > :is(th, td):nth-child(n + 2):nth-child(-n + 3),
-.orders :is(th, td):nth-child(n + 4):nth-child(-n + 5) {
+.orders :is(th, td):nth-child(n + 4):nth-child(-n + 5),
+.actions :is(th, td):nth-child(5) {
   text-align: right;
 }
 
 .customer-table td,
-.orders td {
+.orders td,
+.actions td:not(:last-child) {
   white-space: nowrap;
 }
 

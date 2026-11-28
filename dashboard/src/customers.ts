@@ -86,6 +86,64 @@ export interface Order {
   gaps: Partial<Record<Input, number>>;
 }
 
+export type Channel = "push" | "in_app" | "email" | "voucher";
+
+/** One decision a rule made for the customer, as GET /customers/{id}/actions
+ * lists it (T504). Fields added later are missing on older decisions. */
+export interface Action {
+  action_id: string;
+  rule_id: string;
+  rule_name: string;
+  arm: "treatment" | "holdout";
+  channel: Channel;
+  dry_run: boolean;
+  decided_at: string;
+  trigger_at?: string;
+  /** Satang; missing before T502. */
+  cost?: number;
+  /** Missing before T502. */
+  send_at?: string;
+  outcome: "delivered" | "opened" | "clicked" | "redeemed" | "failed" | "withheld" | null;
+  dispatched_at?: string | null;
+}
+
+export interface ActionList {
+  actions: Action[];
+}
+
+export const CHANNEL_NAMES: Record<Channel, string> = {
+  push: "Push",
+  in_app: "In-app message",
+  email: "Email",
+  voucher: "Voucher",
+};
+
+const SENT: Record<Exclude<NonNullable<Action["outcome"]>, "withheld">, string> = {
+  delivered: "Sent",
+  opened: "Opened",
+  clicked: "Clicked",
+  redeemed: "Redeemed",
+  failed: "Failed",
+};
+
+/** Whether an action may still change: it acts, and has not gone out yet. */
+export function pending(action: Action): boolean {
+  return !action.dry_run && action.arm === "treatment" && action.outcome == null;
+}
+
+/** What became of an action, in words, as of now (T504). */
+export function fate(action: Action, now: Date): string {
+  if (action.dry_run) return "Dry run: logged, not sent";
+  if (action.arm === "holdout") return "Held out: not sent, by design";
+  const at = action.dispatched_at ? ` ${when(action.dispatched_at)}` : "";
+  if (action.outcome === "withheld") return `Withheld${at}: a check at send time stopped it`;
+  if (action.outcome != null) return `${SENT[action.outcome]}${at}`;
+  const due = action.send_at ?? action.decided_at;
+  return Date.parse(due) > now.getTime()
+    ? `Waits until ${when(due)} (quiet hours)`
+    : "Going out within a minute";
+}
+
 export interface ScoringPage {
   scores: Scoring[];
   next_cursor: string | null;
