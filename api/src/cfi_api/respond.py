@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fitcore.sim_events import simulate_events
+from fitcore.sim_orders import START
 
 from cfi_api import rules
 from cfi_api.app import DEFAULTS, create_app
@@ -140,6 +141,7 @@ def respond(
     model_version: str,
     plant: bool = False,
     consent: bool = False,
+    start: datetime = START,
     report: Callable[[str], None] = print,
 ) -> tuple[list[dict[str, Any]], dict[str, datetime]]:
     """The run's events with its customers responding to rule_id's messages,
@@ -156,7 +158,13 @@ def respond(
     changed: set[str] | None = None  # None: every customer
     for number in range(1, MAX_PASSES + 1):
         events = simulate_events(
-            customers, seed, days, plant=plant, consent=consent, messaged=messaged
+            customers,
+            seed,
+            days,
+            plant=plant,
+            consent=consent,
+            messaged=messaged,
+            start=start,
         )
         mine: Sequence[dict[str, Any]] = (
             events

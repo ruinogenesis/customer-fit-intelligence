@@ -227,7 +227,13 @@ Run it locally with the reference model, from the repo root:
   a few restaurants and most rude ones to a few couriers, for `/drivers` to
   find. With `--consent`, every customer answers the marketing consent
   question at sign-up (60% say yes) and some withdraw it later (T610).
-  With `--respond RULE` (T509; `fad-protection` or `brand-to-lovemark`,
+  With `--start YYYY-MM-DD`, the whole run begins that day at midnight in
+  Bangkok instead of on 1 January 2026, so recent days get orders and the
+  Overview's last 28 days move. The run must end by now, and needs a seed
+  never sent before: event ids don't depend on dates, so a seed already
+  sent comes back as already received. Days features.daily has already
+  written show the new orders only after a backfill (bigquery/README.md,
+  step 4). With `--respond RULE` (T509; `fad-protection` or `brand-to-lovemark`,
   with `--consent`), customers respond to that rule's messages: after a
   message about an order, their chance of stopping and what is left of
   their wait for the next one are both halved (`message_effect` in

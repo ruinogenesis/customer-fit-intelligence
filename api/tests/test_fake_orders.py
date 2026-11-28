@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from fitcore.sim_events import simulate_events
+from fitcore.sim_orders import START
 from flask import Flask
 
 from cfi_api import create_app, fake_orders, respond
@@ -417,7 +418,13 @@ def test_main_says_when_the_api_cannot_be_reached(
 
 @pytest.mark.parametrize(
     ("flag", "value"),
-    [("--customers", "0"), ("--days", "0"), ("--speed", "0")],
+    [
+        ("--customers", "0"),
+        ("--days", "0"),
+        ("--speed", "0"),
+        ("--start", "Nov 1"),
+        ("--start", "2999-01-01"),  # it would end after now
+    ],
 )
 def test_main_rejects_a_run_that_cannot_happen(flag: str, value: str) -> None:
     with pytest.raises(SystemExit) as stopped:
@@ -473,6 +480,7 @@ def test_main_sends_customers_who_respond_when_asked(
         *args: Any, **kwargs: Any
     ) -> tuple[list[dict[str, Any]], dict[str, datetime]]:
         asked.append((*args, kwargs["model_path"], kwargs["model_version"]))
+        assert kwargs["start"] == START
         return worked_out, {"sim1-000000-001": DAY0}
 
     sent: list[dict[str, Any]] = []
@@ -515,3 +523,25 @@ def test_main_stops_when_the_api_scores_with_another_model(
     argv = ["--consent", "--respond", "fad-protection", "--speed", "1e6"]
     assert fake_orders.main(argv) == 1
     assert "The API scores with t200, not t112-sim" in capsys.readouterr().err
+
+
+def test_main_moves_the_run_to_start_on_the_day_asked(
+    app: Flask, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Recent days get orders too, for dev's Overview to move.
+    sent: list[dict[str, Any]] = []
+    send = client_sender(app)
+
+    def sender(url: str, key: str | None = None, timeout: float = 10.0) -> Send:
+        def recording(event: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            sent.append(event)
+            return send(event)
+
+        return recording
+
+    monkeypatch.setattr(fake_orders, "http_sender", sender)
+    argv = ["--customers", "5", "--days", "14", "--speed", "1e6", "--seed", "7"]
+    assert fake_orders.main([*argv, "--start", "2026-11-01"]) == 0
+    midnight = datetime(2026, 11, 1, tzinfo=fake_orders.BANGKOK)
+    assert sent == simulate_events(5, seed=7, days=14.0, start=midnight)
+    assert "first 14 days from 2026-11-01 (seed 7)" in capsys.readouterr().out

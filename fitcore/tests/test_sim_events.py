@@ -335,3 +335,28 @@ def test_a_messaged_id_must_be_an_order_of_the_run() -> None:
     for bad in ("sim4-000001-002", f"sim{SEED}-{CUSTOMERS:06d}-001", f"sim{SEED}-x-1"):
         with pytest.raises(ValueError, match="not an order id"):
             simulate_events(CUSTOMERS, SEED, DAYS, messaged={bad: START})
+
+
+def test_a_later_start_moves_every_event_by_the_same_time() -> None:
+    # Fake orders on recent days (dev's Overview): only the dates move.
+    later = START + timedelta(days=304, hours=-7)  # 2026-11-01, Bangkok midnight
+    shift = later - START
+    moved = simulate_events(CUSTOMERS, SEED, DAYS, consent=True, start=later)
+    run = simulate_events(CUSTOMERS, SEED, DAYS, consent=True)
+    assert len(moved) == len(run)
+    for a, b in zip(moved, run, strict=True):
+        assert a["event_id"] == b["event_id"]
+        assert when(a) == when(b) + shift
+        for key, value in a["payload"].items():
+            other = b["payload"][key]
+            if isinstance(value, str) and value[:4].isdigit() and "T" in value:
+                assert datetime.fromisoformat(value) == (
+                    datetime.fromisoformat(other) + shift
+                ), key
+            else:
+                assert value == other, key
+
+
+def test_the_start_needs_a_time_zone() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        simulate_events(1, SEED, 7.0, start=datetime(2026, 11, 1))

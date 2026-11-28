@@ -265,25 +265,29 @@ def simulate_events(
     plant: bool = False,
     consent: bool = False,
     messaged: Mapping[str, datetime] | None = None,
+    start: datetime = START,
 ) -> list[dict[str, Any]]:
     """The raw events of `customers` simulated customers over `days` days.
 
     The orders come from fitcore.sim_orders (simulate_profiles, then
-    simulate_orders from its START), and the events are in time order. With
+    simulate_orders from start, by default its START), and the events are in
+    time order. A later start moves every event by the same time and changes
+    nothing else, not even an event_id, so a seed already sent is already
+    received at any start. With
     plant, PLANTED restaurants and couriers take most of their incidents
     (T315). With consent, every customer who orders also answers the
     marketing consent question at sign-up, and some withdraw it (T610).
     messaged: the order ids a rule messaged their customer about, each with
     when, which changes what those customers do next (T509,
     fitcore.sim_orders). Raises
-    ValueError if customers is below 1, days is not positive, or a messaged
-    id is not an order id of this run's customers.
+    ValueError if customers is below 1, days is not positive, start has no
+    time zone, or a messaged id is not an order id of this run's customers.
     """
     profiles = simulate_profiles(customers, seed)
     orders = simulate_orders(
         profiles,
         seed,
-        start=START,
+        start=start,
         days=days,
         messaged={
             _order_key(order_id, seed, profiles): at
@@ -319,7 +323,7 @@ def simulate_events(
             placed = orders.placed_at[row]
             if sim_id not in first or placed < first[sim_id]:
                 first[sim_id] = placed
-        end = START + timedelta(days=days)
+        end = start + timedelta(days=days)
         for sim_id, first_order in first.items():
             customer_id = f"sim{seed}-{position[sim_id]:06d}"
             # The customer's own consent stream: no order draws from it.

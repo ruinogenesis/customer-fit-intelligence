@@ -12,8 +12,9 @@ by starting it again. A new --seed adds new customers; --plant gives most of som
 few restaurants and couriers (T315); --consent has every customer answer the
 marketing consent question at sign-up, and some withdraw it later (T610);
 --respond RULE has customers respond to that rule's messages, worked out
-before sending (cfi_api.respond, T509). Uses only the standard library to
-talk HTTP.
+before sending (cfi_api.respond, T509); --start DATE moves the whole run to
+begin that day, so recent days get orders too. Uses only the standard
+library to talk HTTP.
 
 An API with a write key (on Cloud Run, T205) needs it as --key, or in the
 environment as CFI_WRITE_KEY. A dropped connection is retried, and so is an
@@ -30,10 +31,12 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fitcore.sim_events import simulate_events
+from fitcore.sim_orders import START
 
 from cfi_api.access import KEY_HEADER
 
@@ -41,6 +44,7 @@ from cfi_api.access import KEY_HEADER
 Send = Callable[[Mapping[str, Any]], tuple[int, str]]
 
 DAY = timedelta(days=1)
+BANGKOK = ZoneInfo("Asia/Bangkok")  # --start's days are the dashboard's days
 MODEL = "notebooks/results/t112_model.json"  # the reference model, from the repo root
 MODEL_VERSION = "t112-sim"
 REPORT_EVERY = 7  # simulated days between progress lines
@@ -238,6 +242,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "and some withdraw it later (fitcore.sim_events.CONSENT_RATE)",
     )
     parser.add_argument(
+        "--start",
+        type=date.fromisoformat,
+        help="the run's first day, from midnight in Bangkok, YYYY-MM-DD; use a "
+        "seed not sent before (default: the simulator's, "
+        f"{START:%Y-%m-%d} UTC)",
+    )
+    parser.add_argument(
         "--respond",
         metavar="RULE",
         help="customers respond to this rule's messages; the API must have only "
@@ -261,21 +272,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--days must be positive")
     if not args.speed > 0:
         parser.error("--speed must be positive")
+    start = START
+    if args.start is not None:
+        start = datetime.combine(args.start, datetime.min.time(), BANGKOK)
+        if start + timedelta(days=args.days) > datetime.now(UTC):
+            parser.error(
+                "--start and --days end after now: no event can come from the future"
+            )
     if args.respond is None:
         events = simulate_events(
-            args.customers, args.seed, args.days, plant=args.plant, consent=args.consent
+            args.customers,
+            args.seed,
+            args.days,
+            plant=args.plant,
+            consent=args.consent,
+            start=start,
         )
     else:
-        found = responding(args, parser)
+        found = responding(args, parser, start)
         if found is None:
             return 1
         events = found
     planted = ", planted" if args.plant else ""
     planted += ", with consent" if args.consent else ""
     planted += f", responding to {args.respond}" if args.respond else ""
+    since = f" from {args.start}" if args.start else ""
     print(
         f"Sending {len(events)} events from {args.customers} customers' first "
-        f"{args.days:g} days (seed {args.seed}{planted}) to {args.url}, "
+        f"{args.days:g} days{since} (seed {args.seed}{planted}) to {args.url}, "
         f"{args.speed:g} day(s) per second: about {args.days / args.speed:.0f} s."
     )
     try:
@@ -302,7 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def responding(
-    args: argparse.Namespace, parser: argparse.ArgumentParser
+    args: argparse.Namespace, parser: argparse.ArgumentParser, start: datetime
 ) -> list[dict[str, Any]] | None:
     """The run's events with its customers responding to args.respond (T509),
     or None, having said why, when the API scores with another model."""
@@ -343,6 +367,7 @@ def responding(
         model_version=args.model_version,
         plant=args.plant,
         consent=args.consent,
+        start=start,
     )
     who = len({respond.customer_of(o) for o in messaged})
     orders = "order" if len(messaged) == 1 else "orders"
