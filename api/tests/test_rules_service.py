@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -22,6 +22,7 @@ from flask import Flask
 from cfi_api import create_app, rules
 from cfi_api.engine import decide
 from cfi_api.export import MemoryPublisher
+from cfi_api.history import Spell
 from cfi_api.rules_service import create_rules_app, scoring
 from cfi_api.store import MemoryStore
 
@@ -267,6 +268,23 @@ def test_the_daily_sweep_decides_and_says_how_many(
     assert (again.status_code, again.get_json()) == (200, {"decided": 0})
 
 
+def test_the_sweep_reads_features_daily_for_lovemark_advocacy(
+    rules_app: Flask, store: MemoryStore
+) -> None:
+    class Daily:
+        def lovemarks(self, last_day: date) -> list[Spell]:
+            return [Spell("cust_1", date(2026, 1, 5))]
+
+    rules_app.extensions["cfi_history"] = Daily()
+    store.set_rule_status("lovemark-advocacy", "dry_run", T0)
+    given = {"marketing": True, "at": T0, "source": "sign_up"}
+    store.documents["customers/cust_1"] = {"customer_id": "cust_1", "consent": given}
+    answer = rules_app.test_client().post("/sweep")
+    assert (answer.status_code, answer.get_json()) == (200, {"decided": 1})
+    found = [a["action_id"] for a in store.list_actions(10)]
+    assert found == ["lovemark-advocacy--cust_1-20260105"]
+
+
 def test_when_sweeping_fails_scheduler_is_asked_to_try_again(
     rules_app: Flask, store: MemoryStore
 ) -> None:
@@ -286,6 +304,10 @@ def test_the_service_has_two_endpoints(rules_app: Flask) -> None:
 
 def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     _clean_env(monkeypatch)
+    assert create_rules_app().extensions["cfi_history"] is None
+    monkeypatch.setenv("CFI_HISTORY", "nowhere")
+    with pytest.raises(ValueError, match="HISTORY must be"):
+        create_rules_app()
     monkeypatch.setenv("CFI_STORE", "nowhere")
     with pytest.raises(ValueError, match="STORE must be"):
         create_rules_app()

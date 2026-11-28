@@ -26,8 +26,10 @@ Scheduler calls it each morning as its own service account, which Cloud Run
 lets in too. 200 with {"decided": n}; if sweeping fails, 500, and Scheduler
 tries again: sweeping again logs nothing twice.
 
-Settings, as the API's (cfi_api.app): STORE ("memory" or "firestore") and
-PROJECT, from CFI_* environment variables or config.
+Settings, as the API's (cfi_api.app): STORE ("memory" or "firestore"),
+PROJECT and HISTORY ("bigquery", or None: the sweep reads no features.daily,
+so Lovemark advocacy decides nothing), from CFI_* environment variables or
+config.
 """
 
 import base64
@@ -41,11 +43,11 @@ from typing import Any
 from flask import Flask, current_app, request
 
 from cfi_api.engine import Automations, Scoring, decide, decide_on_issue, sweep
-from cfi_api.runtime import make_store
+from cfi_api.runtime import make_history, make_store
 
 logger = logging.getLogger(__name__)
 
-DEFAULTS: dict[str, Any] = {"STORE": "memory", "PROJECT": None}
+DEFAULTS: dict[str, Any] = {"STORE": "memory", "PROJECT": None, "HISTORY": None}
 
 
 class NotAChange(ValueError):
@@ -114,7 +116,7 @@ def push() -> tuple[str, int]:
 
 def sweep_now() -> tuple[dict[str, int], int]:
     store: Automations = current_app.extensions["cfi_store"]
-    decided = sweep(store, datetime.now(UTC))
+    decided = sweep(store, datetime.now(UTC), current_app.extensions["cfi_history"])
     _logged(decided)
     logger.info("The daily sweep decided %d", len(decided))
     return {"decided": len(decided)}, 200
@@ -133,7 +135,7 @@ def _logged(decided: list[dict[str, Any]]) -> None:
 
 def create_rules_app(config: Mapping[str, Any] | None = None) -> Flask:
     """A new rules service: DEFAULTS, then CFI_* environment variables, then
-    config. Raises ValueError for an unknown store."""
+    config. Raises ValueError for an unknown store or history."""
     # Decisions are logged at INFO; gunicorn sets up only its own loggers.
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
@@ -143,6 +145,9 @@ def create_rules_app(config: Mapping[str, Any] | None = None) -> Flask:
     app.config.from_prefixed_env("CFI")
     app.config.update(config or {})
     app.extensions["cfi_store"] = make_store(app.config["STORE"], app.config["PROJECT"])
+    app.extensions["cfi_history"] = make_history(
+        app.config["HISTORY"], app.config["PROJECT"]
+    )
     app.add_url_rule("/push", "push", push, methods=["POST"])
     app.add_url_rule("/sweep", "sweep", sweep_now, methods=["POST"])
     return app

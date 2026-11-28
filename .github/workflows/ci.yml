@@ -290,7 +290,7 @@ jobs:
           --project "$PROJECT" --region "$REGION"
           --service-account cfi-rules@cfi-dev-th26.iam.gserviceaccount.com
           --min-instances 0 --max-instances 2 --cpu 1 --memory 512Mi
-          --set-env-vars "CFI_STORE=firestore,CFI_PROJECT=$PROJECT,APP_MODULE=cfi_api.rules_service:create_rules_app()"
+          --set-env-vars "CFI_STORE=firestore,CFI_PROJECT=$PROJECT,CFI_HISTORY=bigquery,APP_MODULE=cfi_api.rules_service:create_rules_app()"
 
       - name: Set up Node (for the Firebase CLI)
         uses: actions/setup-node@v6

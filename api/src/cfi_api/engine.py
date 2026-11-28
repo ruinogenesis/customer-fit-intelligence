@@ -50,19 +50,22 @@ Some rules fire on what has not happened, which no scoring brings: the
 daily sweep (T505) asks those (SWEEPS) which customers they fire for, and
 puts each through the same guardrails. Win-back fires for a customer with
 no order for 14 days; its decision is about their latest order, so it
-decides once per quiet spell however many sweeps see them.
+decides once per quiet spell however many sweeps see them. Lovemark
+advocacy (T506) reads BigQuery's features.daily for customers who have
+been Lovemarks for 30 days, and decides once per Lovemark spell.
 """
 
 import hashlib
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from fitcore.documents import check
 
+from cfi_api.history import Spell
 from cfi_api.store import OverBudget, Page
 
 logger = logging.getLogger(__name__)
@@ -458,22 +461,39 @@ class History:
 
 @dataclass(frozen=True)
 class Candidate:
-    """A customer a sweeping rule fires for, and the order it is about."""
+    """A customer a sweeping rule fires for, and what the decision is about:
+    an order, or for a spell, the customer and the day it began."""
 
-    customer: Mapping[str, Any]  # customers/{customer_id}, as saved
-    order_id: str
+    customer_id: str
+    about: str
     fire: Fire
+    customer: Mapping[str, Any] | None = None  # customers/{id}, if read already
 
 
-# A sweeping rule's logic: it finds its own customers, from the store and
-# the rule's numbers, as of now.
-Sweep = Callable[[Automations, Mapping[str, Any], datetime], list[Candidate]]
+class Daily(Protocol):
+    """What the sweep reads from BigQuery's features.daily (cfi_api.history)."""
+
+    def lovemarks(self, last_day: date) -> list[Spell]:
+        """Each customer in the Lovemark quadrant on last_day, with the first
+        day of that spell."""
+        ...
+
+
+# A sweeping rule's logic: it finds its own customers, from the store,
+# features.daily (None when the service has no CFI_HISTORY) and the rule's
+# numbers, as of now.
+Sweep = Callable[
+    [Automations, Mapping[str, Any], datetime, Daily | None], list[Candidate]
+]
 
 WIN_BACK = {"quiet_days": 14, "min_churn": 0.10}
 
 
 def win_back(
-    store: Automations, condition: Mapping[str, Any], now: datetime
+    store: Automations,
+    condition: Mapping[str, Any],
+    now: datetime,
+    daily: Daily | None,
 ) -> list[Candidate]:
     """No order for quiet_days, and the latest order's churn risk at least
     min_churn: a voucher to come back, riskiest first, so the daily budget
@@ -492,13 +512,61 @@ def win_back(
     ]
     found.sort(key=lambda customer: (-customer["churn_risk"], customer["customer_id"]))
     return [
-        Candidate(customer, customer["latest_order_id"], Fire("voucher"))
+        Candidate(
+            customer["customer_id"],
+            customer["latest_order_id"],
+            Fire("voucher"),
+            customer,
+        )
         for customer in found
     ]
 
 
-# Each rule that sweeps, by rule_id; T506 adds Lovemark advocacy.
-SWEEPS: dict[str, Sweep] = {"win-back": win_back}
+LOVEMARK_ADVOCACY = {"days": 30}
+
+# features.daily's days are Bangkok calendar days (T308).
+BANGKOK = ZoneInfo("Asia/Bangkok")
+
+
+def lovemark_advocacy(
+    store: Automations,
+    condition: Mapping[str, Any],
+    now: datetime,
+    daily: Daily | None,
+) -> list[Candidate]:
+    """A Lovemark for days days or more, up to yesterday (features.daily
+    ends there): a referral invite and early access to new restaurants, by
+    push.
+
+    The decision is about the customer's Lovemark spell (the day it began),
+    so it is logged once per spell; one who leaves Lovemark and comes back
+    can be invited again after another days days.
+    """
+    rule = numbers(condition, LOVEMARK_ADVOCACY)
+    days = rule["days"]
+    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+        raise ValueError(f"days must be a whole number, 1 or more; got {days!r}")
+    if daily is None:
+        logger.warning("Lovemark advocacy needs features.daily: CFI_HISTORY is unset")
+        return []
+    last_day = now.astimezone(BANGKOK).date() - timedelta(days=1)
+    latest = last_day - timedelta(days=days - 1)
+    found = sorted(
+        spell for spell in daily.lovemarks(last_day) if spell.since <= latest
+    )
+    return [
+        Candidate(
+            spell.customer_id, f"{spell.customer_id}-{spell.since:%Y%m%d}", Fire("push")
+        )
+        for spell in found
+    ]
+
+
+# Each rule that sweeps, by rule_id (T505, T506).
+SWEEPS: dict[str, Sweep] = {
+    "win-back": win_back,
+    "lovemark-advocacy": lovemark_advocacy,
+}
 
 
 @dataclass
@@ -624,10 +692,13 @@ def decide(store: Automations, scoring: Scoring, now: datetime) -> list[dict[str
     return decided
 
 
-def sweep(store: Automations, now: datetime) -> list[dict[str, Any]]:
+def sweep(
+    store: Automations, now: datetime, daily: Daily | None = None
+) -> list[dict[str, Any]]:
     """The daily sweep (T505): ask every rule that is on and sweeps which
     customers it fires for, and log each decision that passes the
     guardrails, as decide() does. The decisions logged now, in rule order.
+    daily is features.daily, for the rules that read it.
     """
     run = _Run.start(store, now, "the daily sweep")
     if run is None:
@@ -635,20 +706,19 @@ def sweep(store: Automations, now: datetime) -> list[dict[str, Any]]:
     decided = []
     for rule in run.active(SWEEPS):
         try:
-            found = SWEEPS[rule["rule_id"]](store, rule["condition"], now)
+            found = SWEEPS[rule["rule_id"]](store, rule["condition"], now, daily)
             worth = cost(rule)
         except ValueError:
             logger.exception("Rule %s was skipped: its numbers", rule["rule_id"])
             continue
         for candidate in found:
-            customer = candidate.customer
             action = run.consider(
                 rule,
-                customer["customer_id"],
-                candidate.order_id,
+                candidate.customer_id,
+                candidate.about,
                 candidate.fire,
                 worth,
-                customer,
+                candidate.customer,
             )
             if action is not None:
                 decided.append(action)

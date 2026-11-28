@@ -23,7 +23,8 @@ Settings come from `CFI_*` environment variables (the prefix is dropped):
   BigQuery (below); it needs `CFI_PROJECT`. Unset, nothing is exported.
 - `CFI_HISTORY`: `bigquery` reads BigQuery in `CFI_PROJECT`: the daily
   snapshots for movement on `/matrix`, and raw for `/drivers`. Unset, both
-  answer 503.
+  answer 503. The rules service reads the daily snapshots too, for Lovemark
+  advocacy (T506); unset there, that rule decides nothing.
 
 Run it locally with the reference model, from the repo root:
 
@@ -168,16 +169,28 @@ Run it locally with the reference model, from the repo root:
   scoring brings. Each day at 10:00 Bangkok time, the Cloud Scheduler job
   `cfi-sweep` calls `POST /sweep` on `cfi-rules` as the service account
   `cfi-sweep`; each rule that sweeps finds its customers, and each decision
-  passes the same guardrails. So far Win-back: a customer with no order for
-  14 days whose latest order's churn risk is at least 10%
-  (`{"quiet_days": 21, "min_churn": 0.2}` overrides either) gets a 50-baht
-  voucher, riskiest first, so the daily budget goes to them first. The
-  decision is about their latest order (`actions/win-back--{order}`), so it
-  is logged once per quiet spell however many sweeps see them, and again
-  only after a new order and another 14 quiet days. The sweep answers 200
-  with `{"decided": n}`, or 500, and Scheduler tries again: sweeping again
-  logs nothing twice. To sweep now: `gcloud scheduler jobs run cfi-sweep
-  --location asia-southeast3 --project cfi-dev-th26`.
+  passes the same guardrails, rule by rule in name order:
+
+  - Lovemark advocacy (T506): a customer in the Lovemark quadrant on each of
+    the last 30 days up to yesterday (`days`), read from `features.daily` in
+    BigQuery, gets a referral invite and early access, by push. The
+    decision is about their Lovemark spell
+    (`actions/lovemark-advocacy--{customer}-{first day}`), so it is logged
+    once per spell; one who leaves Lovemark and comes back can be invited
+    again 30 days on. A customer sent to dev after a day's snapshot was
+    written is missing from that day until a backfill writes it again
+    (bigquery/README.md).
+  - Win-back: a customer with no order for 14 days whose latest order's
+    churn risk is at least 10% (`{"quiet_days": 21, "min_churn": 0.2}`
+    overrides either) gets a 50-baht voucher, riskiest first, so the daily
+    budget goes to them first. The decision is about their latest order
+    (`actions/win-back--{order}`), so it is logged once per quiet spell
+    however many sweeps see them, and again only after a new order and
+    another 14 quiet days.
+
+  The sweep answers 200 with `{"decided": n}`, or 500, and Scheduler tries
+  again: sweeping again logs nothing twice. To sweep now: `gcloud scheduler
+  jobs run cfi-sweep --location asia-southeast3 --project cfi-dev-th26`.
 - Fake orders: `python -m cfi_api.fake_orders` sends simulated customers'
   orders (fitcore.sim_events) to a running API, to watch the matrix page
   move (dashboard/README.md). With `--plant`, most late and cold orders go to
@@ -401,3 +414,7 @@ One-time setup of a project (dev: T204, T205 and T208):
                 cfi-rules-push@cfi-dev-th26.iam.gserviceaccount.com \
             --message-filter 'attributes.collection = "orders"' \
             --ack-deadline 60 --min-retry-delay 10s --max-retry-delay 600s
+20. Lovemark advocacy (T506), before CI deploys `cfi-rules` with
+    `CFI_HISTORY=bigquery`: grant `cfi-rules` `roles/bigquery.jobUser` on
+    the project and `roles/bigquery.dataViewer` on the dataset `features`
+    (`GRANT ... ON SCHEMA features`), as for `cfi-api` (step 13).
