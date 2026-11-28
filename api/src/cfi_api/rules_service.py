@@ -1,17 +1,22 @@
-"""The rules service (T501): Pub/Sub pushes each new score entry here.
+"""The rules service (T501): Pub/Sub pushes each new score entry here, and
+each change to an order (T506).
 
 It runs as its own private Cloud Run service, cfi-rules, from the API's
 image (APP_MODULE in the Dockerfile). Cloud Run lets in only the push
-subscription's and the sweep's service accounts, so this app checks no
-tokens itself. The
-subscription takes only score entries (the messages' collection attribute,
-cfi_api.export) from the topic every saved document goes to.
+subscriptions' and the sweep's service accounts, so this app checks no
+tokens itself. Two subscriptions push here from the topic every saved
+document goes to, each filtered on the messages' collection attribute
+(cfi_api.export): raw-changes-rules takes the score entries, and
+raw-changes-orders the orders.
 
 POST /push takes Pub/Sub's push envelope, whose data is one row of
 raw.changes:
 
 - a score entry: the engine decides (cfi_api.engine), then 204. If deciding
   fails, 500, and Pub/Sub sends it again: deciding again logs nothing twice.
+- an order with an issue on it: the engine decides on the issue
+  (decide_on_issue: Service recovery), then 204, or 500 as for a score entry.
+  An order with none: 204, nothing read.
 - any other document: 204, nothing done.
 - anything that is not such a message: 204, logged as an error, and dropped,
   since sending it again could never make it one.
@@ -35,7 +40,7 @@ from typing import Any
 
 from flask import Flask, current_app, request
 
-from cfi_api.engine import Automations, Scoring, decide, sweep
+from cfi_api.engine import Automations, Scoring, decide, decide_on_issue, sweep
 from cfi_api.runtime import make_store
 
 logger = logging.getLogger(__name__)
@@ -43,45 +48,67 @@ logger = logging.getLogger(__name__)
 DEFAULTS: dict[str, Any] = {"STORE": "memory", "PROJECT": None}
 
 
-class NotAScoring(ValueError):
-    """The push is not a Pub/Sub message holding a row of raw.changes."""
+class NotAChange(ValueError):
+    """The push is not a Pub/Sub message holding a row of raw.changes, or its
+    document is not what its path says."""
 
 
 def change(envelope: Any) -> dict[str, Any]:
-    """The row of raw.changes inside a push envelope. Raises NotAScoring."""
+    """The row of raw.changes inside a push envelope. Raises NotAChange."""
     try:
         data = base64.b64decode(envelope["message"]["data"], validate=True)
         row = json.loads(data)
         if not isinstance(row, dict) or not isinstance(row.get("collection"), str):
-            raise NotAScoring("no collection")
+            raise NotAChange("no collection")
         return row
     except (TypeError, KeyError, ValueError, binascii.Error) as err:
-        raise NotAScoring(str(err)) from err
+        raise NotAChange(str(err)) from err
 
 
 def scoring(row: Mapping[str, Any]) -> Scoring:
-    """The score entry in a raw.changes row. Raises NotAScoring."""
+    """The score entry in a raw.changes row. Raises NotAChange."""
     try:
         parts = row["path"].split("/")
         if len(parts) != 4 or parts[0] != "customers" or parts[2] != "scores":
-            raise NotAScoring(f"not a score entry's path: {row['path']!r}")
+            raise NotAChange(f"not a score entry's path: {row['path']!r}")
         entry = json.loads(row["document"])
         return Scoring(customer_id=parts[1], event_id=parts[3], entry=entry)
     except (TypeError, KeyError, ValueError, AttributeError) as err:
-        raise NotAScoring(str(err)) from err
+        raise NotAChange(str(err)) from err
+
+
+def order(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The order in a raw.changes row, as saved. Raises NotAChange."""
+    try:
+        parts = row["path"].split("/")
+        if len(parts) != 2 or parts[0] != "orders":
+            raise NotAChange(f"not an order's path: {row['path']!r}")
+        found = json.loads(row["document"])
+        if not isinstance(found, dict) or not isinstance(found.get("issues"), list):
+            raise NotAChange("an order with no list of issues")
+        return found
+    except (TypeError, KeyError, ValueError, AttributeError) as err:
+        raise NotAChange(str(err)) from err
 
 
 def push() -> tuple[str, int]:
     try:
         row = change(request.get_json(silent=True))
-        if row["collection"] != "scores":
+        if row["collection"] == "scores":
+            new: Scoring | dict[str, Any] = scoring(row)
+        elif row["collection"] == "orders":
+            new = order(row)
+        else:
             return "", 204
-        new = scoring(row)
-    except NotAScoring as err:
+    except NotAChange as err:
         logger.error("Dropped a push that is not a change message: %s", err)
         return "", 204
     store: Automations = current_app.extensions["cfi_store"]
-    _logged(decide(store, new, datetime.now(UTC)))
+    now = datetime.now(UTC)
+    if isinstance(new, Scoring):
+        _logged(decide(store, new, now))
+    elif new["issues"]:
+        _logged(decide_on_issue(store, new, now))
     return "", 204
 
 

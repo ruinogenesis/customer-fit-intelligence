@@ -121,8 +121,11 @@ Run it locally with the reference model, from the repo root:
   subscription `raw-changes-rules` takes the score entries and sends each to
   the rules service, `cfi-rules`: the same image, running
   `cfi_api.rules_service`, private, so only the subscription's account
-  `cfi-rules-push` may call it. Each rule that is not off and has its
-  logic in `cfi_api.engine` is asked whether it fires:
+  `cfi-rules-push` may call it. A second subscription, `raw-changes-orders`
+  (T506), sends it each change to an order, as the same account: an
+  `order_issue` changes no score, so no score entry brings it. Each rule
+  that is not off and has its logic in `cfi_api.engine` is asked whether it
+  fires:
 
   - Fee sensitivity: an order in the Product quadrant whose fees take at
     least 0.05 off fit (`min_fee_drag`): a fee-free delivery, 40 baht.
@@ -132,6 +135,11 @@ Run it locally with the reference model, from the repo root:
   - Fad protection (T506): the customer's newest order drops into the Fad
     quadrant from one with high Respect (Lovemark or Brand): reliable
     restaurants, in the app, with no discount.
+  - Service recovery (T506), on an order that reports an issue (missing,
+    wrong, cold or late): an apology and a 50-baht credit, at once, once per
+    order. A service rule: it needs no consent, and neither the cap nor
+    quiet hours hold it, but the daily budget counts it. Its other trigger,
+    an order fidelity gap (x4), waits until x4 has a measure.
 
   A rule that fires is logged to `actions/{rule}--{order}` with the customer's
   arm: a stable hash of rule and customer puts the rule's `holdout_share` in
@@ -380,3 +388,16 @@ One-time setup of a project (dev: T204, T205 and T208):
                 cfi-sweep@cfi-dev-th26.iam.gserviceaccount.com \
             --oidc-token-audience "$URL" \
             --attempt-deadline 5m --max-retry-attempts 3 --min-backoff 5m
+19. Service recovery (T506), after CI has deployed `cfi-rules` with it:
+    create the second push subscription on `raw-changes`, for orders, as
+    the same account as the first:
+
+        gcloud pubsub subscriptions create raw-changes-orders \
+            --topic raw-changes --project cfi-dev-th26 \
+            --push-endpoint "$(gcloud run services describe cfi-rules \
+                --project cfi-dev-th26 --region asia-southeast3 \
+                --format 'value(status.url)')/push" \
+            --push-auth-service-account \
+                cfi-rules-push@cfi-dev-th26.iam.gserviceaccount.com \
+            --message-filter 'attributes.collection = "orders"' \
+            --ack-deadline 60 --min-retry-delay 10s --max-retry-delay 600s
