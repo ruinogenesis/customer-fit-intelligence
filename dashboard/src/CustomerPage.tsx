@@ -2,7 +2,8 @@
 // exact split of the gaps that moved a score (T115, T316), what changed since
 // the scoring before, their orders, and the actions they received. While the
 // tab is visible it checks the customer every 30 seconds, and reads the new
-// scorings and orders only when that changed.
+// scorings and orders only when that changed; the actions too, and also while
+// one is still to go out (T504).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 
@@ -10,19 +11,24 @@ import { ApiError, type Api } from "./api";
 import { Bars } from "./Bars";
 import {
   baht,
+  CHANNEL_NAMES,
   changeOf,
   consentLine,
   count,
   customerPath,
   delivery,
+  fate,
   INPUT_NAMES,
   mergeScorings,
+  pending,
   signed,
   splitOf,
   SCORE_NAMES,
   SCORES,
   valueOf,
   when,
+  type Action,
+  type ActionList,
   type CustomerState,
   type Input,
   type Order,
@@ -61,6 +67,10 @@ function scoringsPath(customerId: string, limit: number, cursor: string | null):
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor !== null) query.set("cursor", cursor);
   return customerPath(customerId, `/scores?${query}`);
+}
+
+function actionsPath(customerId: string): string {
+  return customerPath(customerId, "/actions");
 }
 
 function ordersPath(customerId: string, cursor: string | null): string {
@@ -117,6 +127,8 @@ interface Profile {
   partial: boolean;
   orders: Order[];
   nextOrders: string | null;
+  /** What the rules decided for them, newest first (T504). */
+  actions: Action[];
   at: Date;
   /** The last check failed: why; what is shown is from at. */
   stale: string | null;
@@ -142,11 +154,18 @@ export function CustomerPage() {
     setProfile({ state: "loading" });
     (async () => {
       const customer = await api.get<CustomerState>(customerPath(customerId));
-      const [history, orders] = await Promise.all([
+      const [history, orders, actions] = await Promise.all([
         allScorings(api, customerId),
         api.get<OrderPage>(ordersPath(customerId, null)),
+        api.get<ActionList>(actionsPath(customerId)),
       ]);
-      return { customer, ...history, orders: orders.orders, nextOrders: orders.next_cursor };
+      return {
+        customer,
+        ...history,
+        orders: orders.orders,
+        nextOrders: orders.next_cursor,
+        actions: actions.actions,
+      };
     })().then(
       (loaded) => {
         if (current) setProfile({ state: "ready", ...loaded, at: new Date(), stale: null });
@@ -165,19 +184,26 @@ export function CustomerPage() {
     };
   }, [api, customerId]);
 
-  // One read while nothing changed; the new scorings and orders when it did.
+  // One read while nothing changed; the new scorings, orders and actions
+  // when it did. An action still to go out is read again either way.
   const check = useCallback(async () => {
     const before = held.current;
     if (before === null) return;
     try {
       const customer = await api.get<CustomerState>(customerPath(customerId));
       if (JSON.stringify(customer) === JSON.stringify(before.customer)) {
-        setProfile((p) => (p.state === "ready" ? { ...p, at: new Date(), stale: null } : p));
+        const actions = before.actions.some(pending)
+          ? (await api.get<ActionList>(actionsPath(customerId))).actions
+          : before.actions;
+        setProfile((p) =>
+          p.state === "ready" ? { ...p, actions, at: new Date(), stale: null } : p,
+        );
         return;
       }
-      const [scorings, orders] = await Promise.all([
+      const [scorings, orders, actions] = await Promise.all([
         withNewScorings(api, customerId, before.scorings),
         api.get<OrderPage>(ordersPath(customerId, null)),
+        api.get<ActionList>(actionsPath(customerId)),
       ]);
       setProfile((p) =>
         p.state === "ready"
@@ -186,6 +212,7 @@ export function CustomerPage() {
               customer,
               scorings,
               orders: mergeOrders(p.orders, orders.orders),
+              actions: actions.actions,
               at: new Date(),
               stale: null,
             }
@@ -340,10 +367,7 @@ function ProfileView({ profile, moreOrders }: { profile: Profile; moreOrders: ()
       )}
 
       <h2>Actions received</h2>
-      <p>
-        None recorded yet. Automations start in Phase 5 (T501); each action a rule sends this
-        customer, and each it holds back, will be listed here.
-      </p>
+      <Actions actions={profile.actions} at={at} />
       <p className={byHand ? "action" : "action read-only"}>
         {byHand
           ? "Triggering an action by hand comes with Phase 5."
@@ -481,6 +505,38 @@ function ScoreBars({
         </>
       }
     />
+  );
+}
+
+function Actions({ actions, at }: { actions: Action[]; at: Date }) {
+  if (actions.length === 0) return <p>No rule has decided anything for them yet.</p>;
+  return (
+    <div className="table-scroll">
+      <table className="actions">
+        <thead>
+          <tr>
+            <th>Decided</th>
+            <th>Rule</th>
+            <th>Channel</th>
+            <th>Arm</th>
+            <th>Worth</th>
+            <th>What became of it</th>
+          </tr>
+        </thead>
+        <tbody>
+          {actions.map((a) => (
+            <tr key={a.action_id}>
+              <td>{when(a.decided_at)}</td>
+              <td>{a.rule_name}</td>
+              <td>{CHANNEL_NAMES[a.channel]}</td>
+              <td>{a.arm === "treatment" ? "Treatment" : "Holdout"}</td>
+              <td>{a.cost ? baht(a.cost) : "—"}</td>
+              <td>{fate(a, at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

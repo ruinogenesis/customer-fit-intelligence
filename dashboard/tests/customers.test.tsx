@@ -14,10 +14,12 @@ import {
   consentLine,
   count,
   delivery,
+  fate,
   INPUTS,
   mergeScorings,
   signed,
   splitOf,
+  type Action,
   type CustomerState,
   type Input,
   type Order,
@@ -33,6 +35,7 @@ const PROFILE = `/customers/${ID}`;
 const ALL = `${PROFILE}/scores?limit=${HISTORY_PAGE}`;
 const NEW = `${PROFILE}/scores?limit=${NEW_PAGE}`;
 const ORDER_PAGE = `${PROFILE}/orders?limit=${ORDERS}`;
+const ACTIONS = `${PROFILE}/actions`;
 
 // "As expected" (every gap 0) under the model: the same for every scoring
 // it makes. A scoring's value is that plus its parts.
@@ -150,6 +153,45 @@ const ORDERS_NOW = [
   }),
 ];
 
+function action(rule_id: string, rule_name: string, more: Partial<Action> = {}): Action {
+  const at = "2026-03-01T12:42:10Z";
+  return {
+    action_id: `${rule_id}--${ORDER_2}`,
+    rule_id,
+    rule_name,
+    arm: "treatment",
+    channel: "in_app",
+    dry_run: false,
+    decided_at: at,
+    trigger_at: at,
+    cost: 0,
+    send_at: at,
+    outcome: null,
+    dispatched_at: null,
+    ...more,
+  };
+}
+
+// Newest decided first, as the API lists them; none still to go out.
+const ACTIONS_NOW = [
+  action("fad-protection", "Fad protection", {
+    outcome: "delivered",
+    dispatched_at: "2026-03-01T12:43:00Z",
+  }),
+  action("service-recovery", "Service recovery", {
+    action_id: `service-recovery--${ORDER_1}`,
+    channel: "voucher",
+    dry_run: true,
+    decided_at: "2026-02-20T05:10:04Z",
+    cost: 5000,
+  }),
+  action("brand-to-lovemark", "Brand → Lovemark", {
+    action_id: `brand-to-lovemark--${ID}-2026`,
+    arm: "holdout",
+    decided_at: "2026-02-20T05:00:03Z",
+  }),
+];
+
 function fakeApi(): FakeApi {
   const api = new FakeApi();
   api.answers = {
@@ -171,6 +213,7 @@ function fakeApi(): FakeApi {
     [PROFILE]: state(LATEST),
     [ALL]: { scores: [LATEST, BEFORE, OLDEST], next_cursor: null },
     [ORDER_PAGE]: { orders: ORDERS_NOW, next_cursor: null },
+    [ACTIONS]: { actions: ACTIONS_NOW },
   };
   return api;
 }
@@ -455,9 +498,38 @@ test("orders are newest first, and the shown scoring's order is marked", async (
   expect(orders.querySelector("tr.picked")?.textContent).toContain(ORDER_1);
 });
 
-test("no actions yet; the main action is for analysts and up", async () => {
+test("what became of an action, in words (T504)", () => {
+  const now = new Date("2026-03-01T14:30:00Z"); // 21:30 in Bangkok
+  const sent = action("fad-protection", "Fad protection");
+  expect(fate({ ...sent, dry_run: true }, now)).toBe("Dry run: logged, not sent");
+  expect(fate({ ...sent, arm: "holdout" }, now)).toBe("Held out: not sent, by design");
+  expect(fate(sent, now)).toBe("Going out within a minute");
+  expect(fate({ ...sent, send_at: "2026-03-02T01:00:00Z" }, now)).toBe(
+    "Waits until 2026-03-02 08:00 (quiet hours)",
+  );
+  const at = "2026-03-02T01:00:20Z";
+  expect(fate({ ...sent, outcome: "delivered", dispatched_at: at }, now)).toBe("Sent 2026-03-02 08:00");
+  expect(fate({ ...sent, outcome: "withheld", dispatched_at: at }, now)).toBe(
+    "Withheld 2026-03-02 08:00: a check at send time stopped it",
+  );
+  expect(fate({ ...sent, outcome: "redeemed" }, now)).toBe("Redeemed"); // no time stored
+});
+
+test("the actions a customer received are newest first, with what became of each", async () => {
   await open(PROFILE);
-  expect(screen.getByText(/^None recorded yet\. Automations start in Phase 5/)).toBeTruthy();
+  expect(rows(document.querySelector("table.actions") as HTMLElement)).toEqual([
+    "DecidedRuleChannelArmWorthWhat became of it",
+    "2026-03-01 19:42Fad protectionIn-app messageTreatment—Sent 2026-03-01 19:43",
+    "2026-02-20 12:10Service recoveryVoucherTreatment฿50.00Dry run: logged, not sent",
+    "2026-02-20 12:00Brand → LovemarkIn-app messageHoldout—Held out: not sent, by design",
+  ]);
+});
+
+test("no actions yet; the main action is for analysts and up", async () => {
+  const api = fakeApi();
+  api.answers[ACTIONS] = { actions: [] };
+  await open(PROFILE, api);
+  expect(screen.getByText("No rule has decided anything for them yet.")).toBeTruthy();
   expect(
     screen.getByText("Only analysts and admins will be able to trigger an action by hand (Phase 5)."),
   ).toBeTruthy();
@@ -480,6 +552,29 @@ test("while nothing changes, a check is one read of the customer", async () => {
   expect(api.asked(ALL)).toBe(1);
   expect(api.asked(NEW)).toBe(0);
   expect(api.asked(ORDER_PAGE)).toBe(1);
+  expect(api.asked(ACTIONS)).toBe(1);
+});
+
+test("an action still to go out is read again until it has gone (T504)", async () => {
+  vi.setSystemTime(new Date("2026-03-01T14:30:00Z")); // 21:30 in Bangkok: quiet hours
+  const api = fakeApi();
+  const waiting = action("fad-protection", "Fad protection", {
+    decided_at: "2026-03-01T14:29:00Z",
+    send_at: "2026-03-02T01:00:00Z",
+  });
+  api.answers[ACTIONS] = { actions: [waiting, ...ACTIONS_NOW.slice(1)] };
+  await open(PROFILE, api);
+  const last = () => (document.querySelector("table.actions tbody td:last-child") as HTMLElement).textContent;
+  expect(last()).toBe("Waits until 2026-03-02 08:00 (quiet hours)");
+  api.answers[ACTIONS] = {
+    actions: [{ ...waiting, outcome: "delivered", dispatched_at: "2026-03-02T01:00:20Z" }, ...ACTIONS_NOW.slice(1)],
+  };
+  await wait(REFRESH_MS);
+  expect(last()).toBe("Sent 2026-03-02 08:00");
+  await wait(REFRESH_MS * 2);
+  expect(api.asked(PROFILE)).toBe(4);
+  expect(api.asked(ACTIONS)).toBe(2); // once it had gone, no more
+  expect(api.asked(ALL)).toBe(1);
 });
 
 test("a hidden tab is not checked", async () => {
@@ -505,6 +600,7 @@ test("when the customer changes, the new scorings and orders come in, and the la
   expect(screen.getByText(/^Scoring 4 of 4: 2026-03-01 20:30/)).toBeTruthy();
   expect(sum()).toBe("Fit 0.662 = 0.743 as expected −0.081 from its gaps");
   expect(document.querySelector("tr.picked")?.textContent).toContain("overall 5");
+  expect(api.asked(ACTIONS)).toBe(2);
 });
 
 test("a scoring picked from the past stays picked when new ones come in", async () => {

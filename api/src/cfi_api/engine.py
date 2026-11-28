@@ -82,7 +82,6 @@ from cfi_api.store import OverBudget, Page
 logger = logging.getLogger(__name__)
 
 OFF = "off"
-DRY_RUN = "dry_run"
 ACTING = frozenset({"test", "live"})
 MARKETING = "marketing"
 TREATMENT, HOLDOUT = "treatment", "holdout"
@@ -392,7 +391,7 @@ def action_document(
         "customer_id": customer_id,
         "arm": arm(rule["rule_id"], customer_id, rule["holdout_share"]),
         "channel": fire.channel,
-        "dry_run": rule["status"] == DRY_RUN or fire.channel not in READY_CHANNELS,
+        "dry_run": rule["status"] not in ACTING or fire.channel not in READY_CHANNELS,
         "decided_at": now,
         "trigger_at": trigger_at,
         "cost": worth,

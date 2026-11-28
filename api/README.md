@@ -57,6 +57,8 @@ Run it locally with the reference model, from the repo root:
   `/matrix` (customers per quadrant). Lists come a page at a time: `limit`
   (default 50, at most 200), then the answer's `next_cursor` as `cursor`
   for the next page. An unknown query parameter is a 422.
+  `/customers/{id}/actions` (T504) is one list, not paged: the newest 50
+  actions the rules decided for them, each with its rule's name.
   Score history is indexed on `at` alone (T317): `firestore.indexes.json`
   leaves every other field of a score entry out, as nothing queries it in
   Firestore; BigQuery's `raw.scores` answers questions across scorings.
@@ -274,7 +276,7 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | Request | Who may |
 | --- | --- |
 | `GET /health`, `/docs`, `/openapi.json` | anyone |
-| `GET /customers`, `/customers/{id}` and its `/scores` and `/orders`, `/matrix`, `/overview` and `/overview/trend`, `/drivers`, `/models` and `/models/{version}/card` | every staff role |
+| `GET /customers`, `/customers/{id}` and its `/scores`, `/orders` and `/actions`, `/matrix`, `/overview` and `/overview/trend`, `/drivers`, `/models` and `/models/{version}/card` | every staff role |
 | `POST /score` | analysts and admins |
 | `POST /events` | admins, and the ordering app with the integration key |
 | `POST /models/{version}/promote` | admins |
