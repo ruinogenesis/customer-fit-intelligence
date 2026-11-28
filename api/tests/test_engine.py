@@ -5,7 +5,7 @@ and always as a dry run until the guardrails (T502) and channels (T504).
 
 import dataclasses
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -13,6 +13,7 @@ from fitcore.documents import check
 
 from cfi_api import engine, rules
 from cfi_api.engine import Fire, Scoring, arm, decide, fee_sensitivity
+from cfi_api.history import Spell
 from cfi_api.store import MemoryStore
 
 T0 = datetime(2026, 11, 28, 6, 0, tzinfo=UTC)
@@ -478,8 +479,8 @@ def test_win_back_fires_for_a_risky_customer_quiet_for_14_days() -> None:
     quiet(store, "cust_safe", days=30, churn=0.09)
     quiet(store, "cust_unscored", days=30, churn=None)
     consent(store, "cust_new", True)  # signed up, never ordered
-    found = engine.win_back(store, {}, T0)
-    assert [(c.customer["customer_id"], c.order_id, c.fire) for c in found] == [
+    found = engine.win_back(store, {}, T0, None)
+    assert [(c.customer_id, c.about, c.fire) for c in found] == [
         ("cust_riskier", "ord_cust_riskier", Fire("voucher")),
         ("cust_quiet", "ord_cust_quiet", Fire("voucher")),
     ]  # riskiest first, so the daily budget goes to them first
@@ -488,11 +489,11 @@ def test_win_back_fires_for_a_risky_customer_quiet_for_14_days() -> None:
 def test_win_backs_condition_sets_its_numbers() -> None:
     store = MemoryStore()
     quiet(store, days=20, churn=0.05)
-    assert engine.win_back(store, {}, T0) == []
-    assert len(engine.win_back(store, {"min_churn": 0.05}, T0)) == 1
-    assert engine.win_back(store, {"min_churn": 0.05, "quiet_days": 21}, T0) == []
+    assert engine.win_back(store, {}, T0, None) == []
+    assert len(engine.win_back(store, {"min_churn": 0.05}, T0, None)) == 1
+    assert engine.win_back(store, {"min_churn": 0.05, "quiet_days": 21}, T0, None) == []
     with pytest.raises(ValueError, match=r"unknown \['days'\]"):
-        engine.win_back(store, {"days": 7}, T0)
+        engine.win_back(store, {"days": 7}, T0, None)
 
 
 def test_the_sweep_logs_a_win_back_once_per_quiet_spell() -> None:
@@ -798,3 +799,75 @@ def test_service_recovery_takes_no_numbers(caplog: pytest.LogCaptureFixture) -> 
     store.set_rule_status("service-recovery", "off", T0)
     store.documents[path] = {**store.documents[path], "condition": {}}
     assert engine.decide_on_issue(store, issued(), T0) == []  # its kill switch
+
+
+# --- Lovemark advocacy: a Lovemark for 30 days, from features.daily (T506) ---
+
+YESTERDAY = date(2026, 11, 27)  # T0 is 13:00 on 2026-11-28 in Bangkok
+
+
+class Spells:
+    """features.daily as the sweep reads it: each Lovemark and their spell."""
+
+    def __init__(self, *spells: Spell) -> None:
+        self.spells = list(spells)
+        self.asked: list[date] = []
+
+    def lovemarks(self, last_day: date) -> list[Spell]:
+        self.asked.append(last_day)
+        return list(self.spells)
+
+
+def test_lovemark_advocacy_invites_a_lovemark_of_30_days_once_per_spell(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = store_with(lovemark_advocacy="dry_run")
+    for customer in ("cust_2", "cust_3"):
+        consent(store, customer, True)
+    daily = Spells(
+        Spell("cust_1", YESTERDAY - timedelta(days=29)),  # 30 days
+        Spell("cust_2", YESTERDAY - timedelta(days=28)),  # 29: not yet
+        Spell("cust_3", date(2026, 1, 5)),
+        Spell("cust_4", date(2026, 1, 5)),  # never asked about marketing
+    )
+    with caplog.at_level(logging.INFO, logger="cfi_api.engine"):
+        decided = engine.sweep(store, T0, daily)
+    assert [(a["action_id"], a["channel"], a["cost"]) for a in decided] == [
+        ("lovemark-advocacy--cust_1-20261029", "push", 0),
+        ("lovemark-advocacy--cust_3-20260105", "push", 0),
+    ]
+    assert daily.asked == [YESTERDAY]  # features.daily ends yesterday
+    assert "lovemark-advocacy held back for cust_4: no marketing consent" in caplog.text
+    # The next day cust_2 has its 30 days; the others are not invited again.
+    tomorrow = engine.sweep(store, T0 + timedelta(days=1), daily)
+    assert [a["action_id"] for a in tomorrow] == ["lovemark-advocacy--cust_2-20261030"]
+    # cust_1 leaves Lovemark and comes back: a new spell, 30 days on.
+    daily.spells[0] = Spell("cust_1", date(2026, 12, 1))
+    later = engine.sweep(store, datetime(2026, 12, 31, 6, 0, tzinfo=UTC), daily)
+    assert [a["action_id"] for a in later] == ["lovemark-advocacy--cust_1-20261201"]
+
+
+def test_lovemark_advocacys_condition_sets_how_many_days(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = store_with(lovemark_advocacy="dry_run")
+    daily = Spells(Spell("cust_1", YESTERDAY - timedelta(days=6)))  # 7 days
+    path = "rules/lovemark-advocacy"
+    for bad in ({"days": 0}, {"days": "7"}, {"weeks": 1}):
+        store.documents[path] = {**store.documents[path], "condition": bad}
+        with caplog.at_level(logging.ERROR, logger="cfi_api.engine"):
+            assert engine.sweep(store, T0, daily) == []
+    assert caplog.text.count("Rule lovemark-advocacy was skipped") == 3
+    store.documents[path] = {**store.documents[path], "condition": {"days": 7}}
+    assert len(engine.sweep(store, T0, daily)) == 1
+
+
+def test_without_features_daily_advocacy_decides_nothing_and_win_back_still_does(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = store_with(lovemark_advocacy="dry_run", win_back="dry_run")
+    quiet(store)
+    with caplog.at_level(logging.WARNING, logger="cfi_api.engine"):
+        decided = engine.sweep(store, T0)
+    assert [a["rule_id"] for a in decided] == ["win-back"]
+    assert "Lovemark advocacy needs features.daily" in caplog.text

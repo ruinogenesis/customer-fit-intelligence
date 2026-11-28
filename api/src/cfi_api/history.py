@@ -13,6 +13,10 @@ span of features.daily (T402): one row per day, whatever the customers.
 GET /drivers averages each restaurant's or courier's orders' contributions
 to fit (T316's splits) from raw.scores and raw.orders, which are live.
 
+The rules service's daily sweep reads each customer's current Lovemark
+spell from features.daily (T506: Lovemark advocacy), one query for every
+customer, where Firestore would read every score history.
+
 The SQL lives here, so it ships with the API it answers. Its tests run it
 on the DuckDB stand-in for BigQuery (api/tests/test_movement.py).
 """
@@ -44,6 +48,35 @@ LEFT JOIN (
 ) AS earlier
   ON earlier.customer_id = later.customer_id
 GROUP BY was, now
+"""
+
+
+# Each customer in the Lovemark quadrant on @last_day, with the first day of
+# that spell: the day after their last day in another quadrant up to
+# @last_day, or their first day in features.daily if they were never in one.
+LOVEMARKS = """
+SELECT
+  lovemark.customer_id,
+  COALESCE(
+    CAST(DATE_ADD(other.last_other, INTERVAL 1 DAY) AS DATE), seen.first_day
+  ) AS since
+FROM (
+  SELECT customer_id FROM features.daily
+  WHERE day = @last_day AND quadrant = 'lovemark'
+) AS lovemark
+JOIN (
+  SELECT customer_id, MIN(day) AS first_day FROM features.daily
+  WHERE day <= @last_day
+  GROUP BY customer_id
+) AS seen
+  ON seen.customer_id = lovemark.customer_id
+LEFT JOIN (
+  SELECT customer_id, MAX(day) AS last_other FROM features.daily
+  WHERE day <= @last_day AND quadrant != 'lovemark'
+  GROUP BY customer_id
+) AS other
+  ON other.customer_id = lovemark.customer_id
+ORDER BY lovemark.customer_id
 """
 
 
@@ -175,6 +208,13 @@ class Day(NamedTuple):
     quadrants: dict[str, int]
 
 
+class Spell(NamedTuple):
+    """A customer in the Lovemark quadrant, and the first day of that spell."""
+
+    customer_id: str
+    since: date
+
+
 class History(Protocol):
     """Reads from BigQuery's history."""
 
@@ -192,6 +232,11 @@ class History(Protocol):
 
     def trend(self, first: date, last: date) -> list[Day]:
         """Each day from first to last that features.daily has, in order."""
+        ...
+
+    def lovemarks(self, last_day: date) -> list[Spell]:
+        """Each customer in the Lovemark quadrant on last_day, with the first
+        day of that spell, by customer_id."""
         ...
 
 
@@ -232,6 +277,10 @@ class BigQueryHistory:
             )
             for row in rows
         ]
+
+    def lovemarks(self, last_day: date) -> list[Spell]:
+        rows = self._query(LOVEMARKS, last_day=last_day)
+        return [Spell(row["customer_id"], row["since"]) for row in rows]
 
     def _query(self, sql: str, **params: date | str) -> list[Any]:
         # Imported only when used: it is slow to import.

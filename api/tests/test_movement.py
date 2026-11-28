@@ -24,7 +24,7 @@ from flask.testing import FlaskClient
 from test_features import BANGKOK, EVENTS, FIRST, LAST, expected
 
 from cfi_api import create_app
-from cfi_api.history import BigQueryHistory, Move
+from cfi_api.history import BigQueryHistory, Move, Spell
 
 API = "/api/v1"
 ROWS = (*QUADRANTS, "unscored")
@@ -204,3 +204,25 @@ def test_the_dates_are_documented(client: FlaskClient) -> None:
     query = {param["name"] for param in get["parameters"] if param["in"] == "query"}
     assert query == {"from", "to"}
     assert {"200", "401", "403", "422", "503"} <= set(get["responses"])
+
+
+def test_each_lovemarks_spell_runs_back_to_their_last_day_elsewhere(
+    db: duckdb.DuckDBPyConnection, snapshot: dict[tuple[date, str], tuple[Any, ...]]
+) -> None:
+    # T506: Lovemark advocacy reads when each Lovemark's spell began.
+    history = BigQueryHistory(DuckDBClient(db))
+    for last in (LAST, FIRST + timedelta(days=30)):
+        want = []
+        for (day, customer), row in snapshot.items():
+            if day != last or row[QUADRANT] != "lovemark":
+                continue
+            since = last
+            while (
+                before := snapshot.get((since - timedelta(days=1), customer))
+            ) is not None and before[QUADRANT] == "lovemark":
+                since -= timedelta(days=1)
+            want.append(Spell(customer, since))
+        found = history.lovemarks(last)
+        assert found == sorted(want)
+        assert all(type(spell.since) is date for spell in found)
+    assert any(spell.since > FIRST for spell in history.lovemarks(LAST))
