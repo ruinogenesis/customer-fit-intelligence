@@ -18,7 +18,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from test_access import PROJECT, bearer, guest
 
-from cfi_api import create_app, rules
+from cfi_api import create_app, engine, rules
 from cfi_api.access import ACCESS, EMULATOR
 from cfi_api.store import MemoryStore
 
@@ -179,6 +179,16 @@ def test_the_command_line_sets_a_status_and_lists_decisions(
     assert store.documents["rules/fee-sensitivity"]["status"] == "dry_run"
     assert rules.main(["set", "nothing", "off"], store=store) == 1
     assert "Refused: 'nothing'" in capsys.readouterr().err
+    # T504: a rule acts only through a channel that can send.
+    assert rules.main(["set", "fee-sensitivity", "test"], store=store) == 1
+    err = capsys.readouterr().err
+    assert (
+        err
+        == "Refused: fee-sensitivity sends by voucher, which has no channel yet (T613)\n"
+    )
+    assert store.documents["rules/fee-sensitivity"]["status"] == "dry_run"
+    assert rules.main(["set", "fad-protection", "test"], store=store) == 0
+    assert capsys.readouterr().out.startswith("fad-protection is now test.\n")
     with pytest.raises(SystemExit):
         rules.main(["set", "win-back", "on"], store=store)
     capsys.readouterr()
@@ -195,6 +205,7 @@ def test_the_command_line_sets_a_status_and_lists_decisions(
         "cost": 4_000,
         "send_at": T0,
         "outcome": None,
+        "dispatched_at": None,
     }
     assert store.add_action(action)
     assert not store.add_action(action)
@@ -261,6 +272,7 @@ def test_actions_say_what_they_cost_and_when_they_wait(
         "cost": 4_000,
         "send_at": T0.replace(hour=1, minute=0) + timedelta(days=1),
         "outcome": None,
+        "dispatched_at": None,
     }
     store.add_action(action)
     assert rules.main(["actions"], store=store) == 0
@@ -286,3 +298,25 @@ def test_the_command_line_runs_without_a_double_import_warning() -> None:
         2,
         "Give --project, the project with the rules.",
     )
+
+
+def test_actions_say_whether_an_acting_decision_was_sent(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # T504: a treatment decision of a rule in test or live.
+    store = MemoryStore()
+    rules.seed(store, T0)
+    store.set_rule_status("fad-protection", "test", T0)
+    rule = store.documents["rules/fad-protection"]
+    given = {"marketing": True, "at": T0, "source": "sign_up"}
+    store.documents["customers/cust_1"] = {"customer_id": "cust_1", "consent": given}
+    action = engine.action_document(
+        rule, "cust_1", "ord_1", engine.Fire("in_app"), 0, T0, T0, T0
+    )
+    action = {**action, "arm": "treatment"}
+    assert store.add_action(action)
+    assert rules.main(["actions"], store=store) == 0
+    assert capsys.readouterr().out.endswith(" in_app, not sent yet\n")
+    engine.dispatch(store, T0 + timedelta(minutes=1))
+    assert rules.main(["actions"], store=store) == 0
+    assert capsys.readouterr().out.endswith(" in_app, delivered 2026-11-28 05:01 UTC\n")

@@ -20,8 +20,8 @@ import pytest
 from fitcore.sim_events import simulate_events
 from flask import Flask
 
-from cfi_api import create_app, rules
-from cfi_api.engine import decide
+from cfi_api import create_app, engine, rules
+from cfi_api.engine import Fire, decide
 from cfi_api.export import LEFTOVERS_PER_REQUEST, MemoryPublisher, action_entry
 from cfi_api.history import Spell
 from cfi_api.rules_service import create_rules_app, scoring
@@ -339,10 +339,43 @@ def test_when_sweeping_fails_scheduler_is_asked_to_try_again(
     assert rules_app.test_client().post("/sweep").status_code == 500
 
 
-def test_the_service_has_two_endpoints(rules_app: Flask) -> None:
+def test_the_dispatcher_sends_what_is_due_and_exports_it(
+    rules_app: Flask, store: MemoryStore, reference_model: str
+) -> None:
+    # T504: Fad protection in a test, through the app's inbox.
+    rows = changes(reference_model, store)
+    store.set_rule_status("fee-sensitivity", "off", T0)
+    store.set_rule_status("fad-protection", "test", T0)
+    for customer in ("sim501-000000", "sim501-000001"):
+        rule = store.documents["rules/fad-protection"]
+        action = engine.action_document(
+            rule, customer, f"ord-{customer}", Fire("in_app"), 0, T0, T0, T0
+        )
+        store.add_action(action)
+    treated = {
+        a["customer_id"] for a in store.list_actions(10) if a["arm"] == "treatment"
+    }
+    publisher = rules_app.extensions["cfi_publisher"] = MemoryPublisher()
+    client = rules_app.test_client()
+    answer = client.post("/dispatch")
+    assert (answer.status_code, answer.get_json()) == (
+        200,
+        {"sent": len(treated), "withheld": 0},
+    )
+    # Each sent decision's new version, after any decisions still waiting.
+    sent = [json.loads(json.loads(m)["document"]) for m in publisher.sent]
+    delivered = [doc for doc in sent if doc["outcome"] == "delivered"]
+    assert sorted(doc["customer_id"] for doc in delivered) == sorted(treated)
+    again = client.post("/dispatch")
+    assert again.get_json() == {"sent": 0, "withheld": 0}
+    assert rows  # the customers were placed through the API first
+
+
+def test_the_service_has_its_endpoints(rules_app: Flask) -> None:
     client = rules_app.test_client()
     assert client.get("/push").status_code == 405
     assert client.get("/sweep").status_code == 405
+    assert client.get("/dispatch").status_code == 405
     assert client.post("/api/v1/events", json={}).status_code == 404
 
 

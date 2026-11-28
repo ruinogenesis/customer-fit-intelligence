@@ -16,9 +16,10 @@ hold out. Their condition and action maps start empty: a rule's logic
 that is there already is left as it is, so seeding twice adds nothing and
 never undoes a change.
 
-set changes a rule's status: off, dry_run, test or live. Until the channels
-(T504) exist, the engine logs every decision as a dry run whatever the
-status. actions lists the engine's latest decisions (T501).
+set changes a rule's status: off, dry_run, test or live. A rule acts in test
+or live only through a channel that can send, so for the others those are
+refused (T504: cfi_api.engine.refusal). actions lists the engine's latest
+decisions (T501), and for those that act, whether each was sent.
 
 pause and resume flip the global kill switch, and guardrails shows or
 changes the settings every rule shares (settings/automations, T502); a
@@ -42,7 +43,7 @@ from typing import Any, Protocol
 
 from fitcore.documents import RULE_STATUSES, check
 
-from cfi_api.engine import OFF, Guardrails
+from cfi_api.engine import OFF, Guardrails, refusal
 from cfi_api.experiments import OUTCOMES, report
 from cfi_api.history import ArmCounts, BigQueryHistory
 
@@ -258,6 +259,13 @@ def main(
                     line += f" {_baht(action['cost'])}"
                 if action.get("send_at", action["decided_at"]) > action["decided_at"]:
                     line += f", waits until {action['send_at']:%Y-%m-%d %H:%M} UTC"
+                if action.get("dry_run") is False and action["arm"] == "treatment":
+                    sent = action.get("dispatched_at")
+                    line += (
+                        ", not sent yet"
+                        if sent is None
+                        else f", {action['outcome']} {sent:%Y-%m-%d %H:%M} UTC"
+                    )
                 print(line)
             return 0
         if args.command in ("pause", "resume", "guardrails"):
@@ -296,6 +304,9 @@ def main(
             else:
                 print("Every starter rule is there already; nothing added.")
         elif args.command == "set":
+            why = refusal(args.rule_id, args.status)
+            if why is not None:
+                raise ValueError(why)
             store.set_rule_status(args.rule_id, args.status, datetime.now(UTC))
             print(f"{args.rule_id} is now {args.status}.")
         for rule in store.list_rules():

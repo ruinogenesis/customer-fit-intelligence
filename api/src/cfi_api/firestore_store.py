@@ -66,6 +66,16 @@ COMPOSITE_INDEXES = (
     ("orders", (("customer_id", "ASCENDING"), ("placed_at", "DESCENDING"))),
     # The frequency cap: one customer's actions since a time (T502).
     ("actions", (("customer_id", "ASCENDING"), ("decided_at", "ASCENDING"))),
+    # The dispatcher: treatment actions not sent yet, by when they are due (T504).
+    (
+        "actions",
+        (
+            ("dry_run", "ASCENDING"),
+            ("arm", "ASCENDING"),
+            ("outcome", "ASCENDING"),
+            ("send_at", "ASCENDING"),
+        ),
+    ),
 )
 
 # Score history is queried on this field alone (list_scores); every other
@@ -380,6 +390,50 @@ class FirestoreStore(FirestoreReader):
             .where(filter=FieldFilter("decided_at", ">=", since))
         )
         return [doc for doc in (s.to_dict() for s in query.stream()) if doc]
+
+    def due_actions(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        query = (
+            self._client.collection("actions")
+            .where(filter=FieldFilter("dry_run", "==", False))
+            .where(filter=FieldFilter("arm", "==", "treatment"))
+            .where(filter=FieldFilter("outcome", "==", None))
+            .where(filter=FieldFilter("send_at", "<=", now))
+            .order_by("send_at")
+            .limit(limit)
+        )
+        return [doc for doc in (s.to_dict() for s in query.stream()) if doc]
+
+    def dispatch_action(
+        self,
+        action_id: str,
+        outcome: str,
+        now: datetime,
+        inbox: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        action = self._client.document(f"actions/{action_id}")
+
+        @firestore.transactional
+        def run(transaction: firestore.Transaction) -> dict[str, Any] | None:
+            found = action.get(transaction=transaction).to_dict()
+            if found is None or found.get("outcome") is not None:
+                return None
+            updated = {**found, "outcome": outcome, "dispatched_at": now}
+            check("actions", updated)
+            transaction.update(action, {"outcome": outcome, "dispatched_at": now})
+            if inbox is not None:
+                check("inbox", inbox)
+                where = f"customers/{found['customer_id']}/inbox/{action_id}"
+                transaction.create(self._client.document(where), inbox)
+            if self._outbox:
+                entry = action_entry(updated)
+                outbox = self._client.document(f"outbox/{entry.event_id}")
+                transaction.set(outbox, outbox_document(entry))
+            return updated
+
+        result: dict[str, Any] | None = run(
+            self._client.transaction(max_attempts=MAX_ATTEMPTS)
+        )
+        return result
 
     def quiet_customers(self, before: datetime) -> list[dict[str, Any]]:
         # Firestore's own single-field index; a null never matches a range.

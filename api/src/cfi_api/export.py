@@ -94,12 +94,19 @@ def outbox_entry(
 
 def action_entry(document: Mapping[str, Any]) -> OutboxEntry:
     """The entry for a rule's decision, actions/{action_id} (T507), written at
-    its decided_at. A decision has no event of its own: its row carries a
-    UUID made from its path, so the same decision always makes the same row.
+    its decided_at, or for its outcome (T504), written when it was sent or
+    withheld. A decision has no event of its own: its row carries a UUID
+    made from its path and outcome, so the same version always makes the
+    same row.
     """
     path = f"actions/{document['action_id']}"
-    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, path))
-    return outbox_entry(event_id, [(path, document)], document["decided_at"])
+    outcome = document.get("outcome")
+    key = path if outcome is None else f"{path}@{outcome}"
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+    written_at = (
+        document["decided_at"] if outcome is None else document["dispatched_at"]
+    )
+    return outbox_entry(event_id, [(path, document)], written_at)
 
 
 def outbox_document(entry: OutboxEntry) -> dict[str, Any]:

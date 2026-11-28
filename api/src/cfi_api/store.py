@@ -347,6 +347,24 @@ class Store(Reader, Browser, Protocol):
         as customers/{customer_id}; none who never ordered (T505)."""
         ...
 
+    def due_actions(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        """Up to limit treatment actions that are not dry runs, not sent or
+        withheld yet, and due by now, soonest due first (T504)."""
+        ...
+
+    def dispatch_action(
+        self,
+        action_id: str,
+        outcome: str,
+        now: datetime,
+        inbox: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Set the action's outcome and dispatched_at, and write inbox to
+        customers/{customer_id}/inbox/{action_id} if given, in one unit, with
+        the updated action's outbox entry if the store has an outbox; the
+        action as updated, or None if it had an outcome already (T504)."""
+        ...
+
     def automation_settings(self) -> dict[str, Any] | None:
         """settings/automations, or None if it was never set (T502)."""
         ...
@@ -723,6 +741,43 @@ class MemoryStore:
             )
         )
         return copy.deepcopy(found)
+
+    def due_actions(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        found = self._found(
+            lambda path, doc: (
+                path.startswith("actions/")
+                and doc.get("dry_run") is False
+                and doc["arm"] == TREATMENT
+                and doc.get("outcome") is None
+                and doc["send_at"] <= now
+            )
+        )
+        found.sort(key=lambda doc: (doc["send_at"], doc["action_id"]))
+        return copy.deepcopy(found[:limit])
+
+    def dispatch_action(
+        self,
+        action_id: str,
+        outcome: str,
+        now: datetime,
+        inbox: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        path = f"actions/{action_id}"
+        with self._lock:
+            action = self.documents.get(path)
+            if action is None or action.get("outcome") is not None:
+                return None
+            updated = {**action, "outcome": outcome, "dispatched_at": now}
+            check("actions", updated)
+            if inbox is not None:
+                check("inbox", inbox)
+                where = f"customers/{action['customer_id']}/inbox/{action_id}"
+                self.documents[where] = _as_firestore(inbox)
+            self.documents[path] = _as_firestore(updated)
+            if self.has_outbox:
+                entry = action_entry(updated)
+                self.outbox[entry.event_id] = entry
+            return copy.deepcopy(updated)
 
     def quiet_customers(self, before: datetime) -> list[dict[str, Any]]:
         found = self._found(

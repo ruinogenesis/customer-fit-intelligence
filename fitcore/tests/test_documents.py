@@ -132,6 +132,14 @@ def _examples() -> dict[str, dict[str, Any]]:
             "cost": 4000,
             "send_at": T0,
             "outcome": None,
+            "dispatched_at": None,
+        },
+        "inbox": {
+            "action_id": "act_1",
+            "rule_id": "fad-protection",
+            "message": "reliable-restaurants",
+            "sent_at": T0,
+            "read_at": None,
         },
         "settings": {
             "enabled": True,
@@ -171,7 +179,7 @@ def _examples() -> dict[str, dict[str, Any]]:
 # --- Every collection ---
 
 
-def test_there_are_eleven_collections_with_an_example_each() -> None:
+def test_there_are_twelve_collections_with_an_example_each() -> None:
     assert (
         set(COLLECTIONS)
         == set(_examples())
@@ -187,6 +195,7 @@ def test_there_are_eleven_collections_with_an_example_each() -> None:
             "outbox",
             "settings",
             "budget",
+            "inbox",
         }
     )
 

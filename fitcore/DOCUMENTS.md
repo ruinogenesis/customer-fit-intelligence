@@ -139,7 +139,20 @@ One per rule decision, written by the rules service: one decision of one rule, h
 | `trigger_at` | timestamp |  | When what it decided on happened: the scored or reported event, or the sweep; uplift's 14 and 30 days count from here (T507) |
 | `cost` | integer | 0 or more | What it spends from the daily budget if sent: a voucher's or credit's worth; 0 for a message (T502) |
 | `send_at` | timestamp |  | When it may go out: at once, or when quiet hours end for a marketing action (T502) |
-| `outcome` | string | one of `delivered`, `opened`, `clicked`, `redeemed`, `failed`; or null | The furthest it got; null until known |
+| `outcome` | string | one of `delivered`, `opened`, `clicked`, `redeemed`, `failed`, `withheld`; or null | The furthest it got: withheld when a check at send time stopped it (T504); null until known |
+| `dispatched_at` | timestamp | or null | When it was sent or withheld; null until then, and always for a dry run or a holdout (T504) |
+
+## `customers/{customer_id}/inbox/{action_id}`
+
+One per in-app message sent, written by the rules service: an in-app message (T504).
+
+| Field | Type | Values | Meaning |
+| --- | --- | --- | --- |
+| `action_id` | id |  | The action that sent it |
+| `rule_id` | id |  | The rule that decided it |
+| `message` | string |  | Which message: the app holds its words (cfi_api.engine) |
+| `sent_at` | timestamp |  | When it was sent |
+| `read_at` | timestamp | or null | When the customer opened it; null until then |
 
 ## `settings/automations`
 

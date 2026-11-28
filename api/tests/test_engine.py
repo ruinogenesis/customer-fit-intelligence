@@ -145,6 +145,7 @@ def test_a_rule_that_fires_is_logged_as_an_action() -> None:
             "cost": 4_000,
             "send_at": T0,  # 13:00 in Bangkok: not quiet hours
             "outcome": None,
+            "dispatched_at": None,
         }
     ]
     check("actions", decided[0])
@@ -161,10 +162,44 @@ def test_a_rule_decides_once_per_order() -> None:
     assert len(store.list_actions(10)) == 2
 
 
-@pytest.mark.parametrize("status", ["dry_run", "test", "live"])
-def test_until_t502_and_t504_every_decision_is_a_dry_run(status: str) -> None:
+@pytest.mark.parametrize(
+    ("status", "dry_run"), [("dry_run", True), ("test", False), ("live", False)]
+)
+def test_a_rule_acts_in_test_and_live_through_a_channel_that_can_send(
+    status: str, dry_run: bool
+) -> None:
+    store = store_with(fad_protection=status)  # in the app (T504)
+    decided = decided_on(store, "lovemark", "fad")
+    assert decided == ["fad-protection--ord_2"]
+    assert store.list_actions(1)[0]["dry_run"] is dry_run
+    # A voucher has no channel yet (T613): its rule logs dry runs whatever
+    # its status (and the command line refuses it test and live).
     store = store_with(fee_sensitivity=status)
     assert [a["dry_run"] for a in decide(store, scoring(), T0)] == [True]
+
+
+def test_each_rule_with_logic_has_its_channel() -> None:
+    starters = {rule.rule_id for rule in rules.STARTER_RULES}
+    with_logic = set(engine.LOGIC) | set(engine.ON_ISSUE) | set(engine.SWEEPS)
+    assert set(engine.RULE_CHANNELS) == with_logic == starters
+    in_app = {r for r, c in engine.RULE_CHANNELS.items() if c == "in_app"}
+    assert set(engine.MESSAGES) == in_app == {"brand-to-lovemark", "fad-protection"}
+
+
+def test_a_rule_whose_channel_cannot_send_is_refused_test_and_live() -> None:
+    assert engine.refusal("fad-protection", "test") is None
+    assert engine.refusal("brand-to-lovemark", "live") is None
+    assert engine.refusal("fee-sensitivity", "dry_run") is None
+    assert engine.refusal("fee-sensitivity", "off") is None
+    assert engine.refusal("fee-sensitivity", "test") == (
+        "fee-sensitivity sends by voucher, which has no channel yet (T613)"
+    )
+    assert engine.refusal("lovemark-advocacy", "live") == (
+        "lovemark-advocacy sends by push, which has no channel yet (T611)"
+    )
+    assert engine.refusal("made-up", "test") == (
+        "made-up has no logic, so it has nothing to send"
+    )
 
 
 def test_a_rule_with_a_bad_condition_is_skipped_and_the_others_still_decide(
@@ -515,6 +550,7 @@ def test_the_sweep_logs_a_win_back_once_per_quiet_spell() -> None:
             "cost": 5_000,
             "send_at": T0,
             "outcome": None,
+            "dispatched_at": None,
         }
     ]
     assert store.list_actions(10) == decided
@@ -874,3 +910,90 @@ def test_without_features_daily_advocacy_decides_nothing_and_win_back_still_does
         decided = engine.sweep(store, T0)
     assert [a["rule_id"] for a in decided] == ["win-back"]
     assert "Lovemark advocacy needs features.daily" in caplog.text
+
+
+# --- Sending (T504) ---
+
+
+def acted(store: MemoryStore, customer_id: str, send_at: datetime) -> dict[str, Any]:
+    """A Fad protection decision for customer_id, due at send_at, as the
+    engine logs it with the rule as it is now."""
+    rule = store.documents["rules/fad-protection"]
+    order_id = f"ord_{customer_id}"
+    action = engine.action_document(
+        rule, customer_id, order_id, Fire("in_app"), 0, T0, send_at, T0
+    )
+    assert store.add_action(action, day="2026-11-28", budget=500_000)
+    return action
+
+
+def test_the_dispatcher_sends_treatment_actions_when_due_and_never_holdouts() -> None:
+    store = store_with(fad_protection="test")
+    treated, held = (
+        customers_in("treatment", 1, "fad-protection"),
+        customers_in("holdout", 1, "fad-protection"),
+    )
+    for customer in treated + held:
+        consent(store, customer, True)
+        acted(store, customer, BANGKOK_EVENING)
+    assert engine.dispatch(store, BANGKOK_EVENING - timedelta(minutes=1)) == []
+    sent = engine.dispatch(store, BANGKOK_EVENING)
+    assert [(a["customer_id"], a["outcome"], a["dispatched_at"]) for a in sent] == [
+        (treated[0], "delivered", BANGKOK_EVENING)
+    ]
+    check("actions", sent[0])
+    action_id = sent[0]["action_id"]
+    assert store.documents[f"customers/{treated[0]}/inbox/{action_id}"] == {
+        "action_id": action_id,
+        "rule_id": "fad-protection",
+        "message": "reliable-restaurants",
+        "sent_at": BANGKOK_EVENING,
+        "read_at": None,
+    }
+    holdout = store.documents[f"actions/fad-protection--ord_{held[0]}"]
+    assert (holdout["outcome"], holdout["dispatched_at"]) == (None, None)
+    assert not any("/inbox/" in path and held[0] in path for path in store.documents)
+    assert engine.dispatch(store, BANGKOK_EVENING + timedelta(hours=1)) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ("pause", "automations are paused"),
+        ("off", "the rule is off"),
+        ("dry_run", "the rule is dry_run"),
+        ("withdraw", "no marketing consent"),
+    ],
+)
+def test_a_check_at_send_time_withholds_what_may_no_longer_go(
+    change: str, why: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = store_with(fad_protection="test")
+    (customer,) = customers_in("treatment", 1, "fad-protection")
+    consent(store, customer, True)
+    action = acted(store, customer, T0)
+    if change == "pause":
+        guard(store, enabled=False)
+    elif change == "withdraw":
+        consent(store, customer, False)
+    else:
+        store.set_rule_status("fad-protection", change, T0)
+    with caplog.at_level(logging.INFO, logger="cfi_api.engine"):
+        done = engine.dispatch(store, T0)
+    assert [(a["action_id"], a["outcome"]) for a in done] == [
+        (action["action_id"], "withheld")
+    ]
+    assert f"fad-protection withheld for {customer}: {why}" in caplog.text
+    assert not any("/inbox/" in path for path in store.documents)
+    assert engine.dispatch(store, T0) == []  # withheld for good
+
+
+def test_the_dispatcher_sends_a_limited_number_at_a_time_soonest_first() -> None:
+    store = store_with(fad_protection="live")
+    treated = customers_in("treatment", 3, "fad-protection")
+    for n, customer in enumerate(treated):
+        consent(store, customer, True)
+        acted(store, customer, T0 - timedelta(minutes=n))
+    first = engine.dispatch(store, T0, limit=2)
+    assert [a["customer_id"] for a in first] == [treated[2], treated[1]]
+    assert [a["customer_id"] for a in engine.dispatch(store, T0)] == [treated[0]]

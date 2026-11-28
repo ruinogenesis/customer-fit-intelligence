@@ -163,9 +163,22 @@ Run it locally with the reference model, from the repo root:
   later scoring of the same order logs nothing more. A condition overrides the
   logic's numbers (`{"min_fee_drag": 0.02}`), and an action map what a
   decision is worth (`{"value": 2500}`, in satang; Fee sensitivity's voucher
-  is 40 baht). Until the channels (T504), every decision is a dry run,
-  whatever the rule's status: nothing is sent. Pub/Sub retries a push the
-  service answers with 500, for up to 7 days.
+  is 40 baht). A rule in `dry_run` only logs; in `test` or `live` it acts
+  (below). Pub/Sub retries a push the service answers with 500, for up to 7
+  days.
+- Sending (T504): every minute the Cloud Scheduler job `cfi-dispatch` calls
+  `POST /dispatch` on `cfi-rules`, as `cfi-sweep`. Each treatment decision of
+  a rule in `test` or `live` whose `send_at` has come is checked again
+  (automations on, the rule still acting, consent for a marketing rule) and
+  then sent, or withheld for good; holdout decisions are never sent. Only
+  the in-app channel can send yet: a message goes to
+  `customers/{id}/inbox/{action_id}` (its `message` names the words the
+  app will show), and the action gets `outcome` `delivered` or `withheld`
+  and `dispatched_at`, which BigQuery receives as a new version. So only
+  Brand → Lovemark and Fad protection may be set to `test` or `live`; for
+  the others `set` is refused until their channel comes with the ordering
+  app: push (T611), email (T612), vouchers and credits (T613). `actions`
+  shows each acting decision as sent, withheld or not sent yet.
 - Guardrails (T502): before a decision is logged it passes, in order, the
   global kill switch (`pause`, `resume`), the rule's own (status `off`),
   marketing consent (T610), the frequency cap (by default 2 marketing
@@ -442,3 +455,18 @@ One-time setup of a project (dev: T204, T205 and T208):
     `bigquery/raw.sql` again (it adds `raw.actions`) and then
     `bigquery/experiments.sql`, and grant `cfi-api`
     `roles/bigquery.dataViewer` on the dataset `experiments`.
+22. Sending (T504), after CI has deployed `cfi-rules` with `/dispatch` (and
+    the dispatcher's index on `actions`): create the job that calls it
+    every minute, as the same account as the sweep. A failed call is not
+    tried again: the next minute's call picks up what is left.
+
+        URL=$(gcloud run services describe cfi-rules --project cfi-dev-th26 \
+            --region asia-southeast3 --format 'value(status.url)')
+        gcloud scheduler jobs create http cfi-dispatch \
+            --location asia-southeast3 --project cfi-dev-th26 \
+            --schedule "* * * * *" --time-zone Asia/Bangkok \
+            --uri "$URL/dispatch" --http-method POST \
+            --oidc-service-account-email \
+                cfi-sweep@cfi-dev-th26.iam.gserviceaccount.com \
+            --oidc-token-audience "$URL" \
+            --attempt-deadline 60s --max-retry-attempts 0
