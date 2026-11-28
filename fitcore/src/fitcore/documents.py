@@ -444,8 +444,26 @@ class ActionDocument(StrictSchema):
         "action (T502)"
     )
     outcome = _choice(
-        ACTION_RESULTS, "The furthest it got; null until known", allow_none=True
+        ACTION_RESULTS,
+        "The furthest it got: withheld when a check at send time stopped it "
+        "(T504); null until known",
+        allow_none=True,
     )
+    dispatched_at = _time(
+        "When it was sent or withheld; null until then, and always for a dry run "
+        "or a holdout (T504)",
+        allow_none=True,
+    )
+
+
+class InboxDocument(StrictSchema):
+    """customers/{customer_id}/inbox/{action_id}: an in-app message (T504)."""
+
+    action_id = _id("The action that sent it")
+    rule_id = _id("The rule that decided it")
+    message = _text("Which message: the app holds its words (cfi_api.engine)")
+    sent_at = _time("When it was sent")
+    read_at = _time("When the customer opened it; null until then", allow_none=True)
 
 
 _CLOCK = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
@@ -597,6 +615,12 @@ COLLECTIONS: Mapping[str, Collection] = {
     ),
     "actions": Collection(
         "actions/{action_id}", ActionDocument, "rule decision", "the rules service"
+    ),
+    "inbox": Collection(
+        "customers/{customer_id}/inbox/{action_id}",
+        InboxDocument,
+        "in-app message sent",
+        "the rules service",
     ),
     "settings": Collection(
         "settings/automations",

@@ -30,8 +30,14 @@ hours do not stop a decision: a marketing decision made during them gets a
 send_at at their end, and the channels (T504) send nothing before it.
 Service decisions go at once.
 
-Until the channels (T504) exist, every decision is logged as a dry run,
-whatever the rule's status: nothing is ever sent.
+A rule in dry_run logs what it would do and nothing more. One in test or
+live acts (T504): the dispatcher (dispatch, called every minute) sends each
+treatment decision once its send_at comes, and never a holdout one. It
+checks again first: automations still on, the rule still acting, and for a
+marketing rule consent still given; a decision that fails is withheld. Only
+the in-app channel can send yet (READY_CHANNELS), so a rule whose channel
+cannot is refused test and live (refusal): push (T611), email (T612) and
+vouchers and credits (T613) come with the ordering app.
 
 Each decision records trigger_at (T507): when what it decided on happened,
 the scored or reported event's own time, or the sweep's. Uplift counts its
@@ -76,8 +82,32 @@ from cfi_api.store import OverBudget, Page
 logger = logging.getLogger(__name__)
 
 OFF = "off"
+DRY_RUN = "dry_run"
+ACTING = frozenset({"test", "live"})
 MARKETING = "marketing"
 TREATMENT, HOLDOUT = "treatment", "holdout"
+DELIVERED, WITHHELD = "delivered", "withheld"
+
+# The channels that can send now (T504). The others come with the ordering
+# app, in these tasks.
+READY_CHANNELS = frozenset({"in_app"})
+COMING = {"push": "T611", "email": "T612", "voucher": "T613"}
+
+# Each rule's channel, as its logic fires (test_engine holds them to it).
+RULE_CHANNELS: dict[str, str] = {
+    "fee-sensitivity": "voucher",
+    "brand-to-lovemark": "in_app",
+    "fad-protection": "in_app",
+    "service-recovery": "voucher",
+    "win-back": "voucher",
+    "lovemark-advocacy": "push",
+}
+
+# The message each in-app rule sends; the app holds each one's words.
+MESSAGES = {
+    "brand-to-lovemark": "personal-touch",
+    "fad-protection": "reliable-restaurants",
+}
 BRAND, FAD = "brand", "fad"
 HIGH_RESPECT = frozenset({"lovemark", "brand"})  # the quadrants above Respect's line
 
@@ -352,8 +382,8 @@ def action_document(
     send_at: datetime,
     trigger_at: datetime,
 ) -> dict[str, Any]:
-    """The document for actions/{action_id}, checked; always a dry run until
-    the channels (T504). order_id is what the decision is about: the scored
+    """The document for actions/{action_id}, checked: a dry run unless the
+    rule acts through a channel that can send. order_id is what the decision is about: the scored
     order, the latest order before a customer went quiet, or a Lovemark's
     spell. trigger_at is when what it decided on happened (T507)."""
     document = {
@@ -362,12 +392,13 @@ def action_document(
         "customer_id": customer_id,
         "arm": arm(rule["rule_id"], customer_id, rule["holdout_share"]),
         "channel": fire.channel,
-        "dry_run": True,
+        "dry_run": rule["status"] == DRY_RUN or fire.channel not in READY_CHANNELS,
         "decided_at": now,
         "trigger_at": trigger_at,
         "cost": worth,
         "send_at": send_at,
         "outcome": None,
+        "dispatched_at": None,
     }
     check("actions", document)
     return document
@@ -398,6 +429,23 @@ class Automations(Protocol):
     def list_orders(self, customer_id: str, *, limit: int, after: Any) -> Page: ...
 
     def list_scores(self, customer_id: str, *, limit: int, after: Any) -> Page: ...
+
+    def due_actions(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        """Up to limit treatment actions that are not dry runs, not sent or
+        withheld yet, and due by now, soonest due first (T504)."""
+        ...
+
+    def dispatch_action(
+        self,
+        action_id: str,
+        outcome: str,
+        now: datetime,
+        inbox: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Mark the action with outcome at now, and write inbox if given, in
+        one unit; the action as updated, or None if it was dispatched
+        already (T504)."""
+        ...
 
     def add_action(self, document: dict[str, Any], *, day: str, budget: int) -> bool:
         """Add actions/{action_id} and count its spend on day; False if it is
@@ -782,3 +830,86 @@ def decide_on_issue(
         if action is not None:
             decided.append(action)
     return decided
+
+
+# --- Sending (T504) ---
+
+# The most actions one dispatch sends; the rest go a minute later.
+DISPATCH_LIMIT = 100
+
+
+def refusal(rule_id: str, status: str) -> str | None:
+    """Why rule_id may not take status, or None: a rule acts (test or live)
+    only through a channel that can send now."""
+    if status not in ACTING:
+        return None
+    channel = RULE_CHANNELS.get(rule_id)
+    if channel is None:
+        return f"{rule_id} has no logic, so it has nothing to send"
+    if channel not in READY_CHANNELS:
+        return f"{rule_id} sends by {channel}, which has no channel yet ({COMING[channel]})"
+    return None
+
+
+def inbox_document(action: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    """customers/{customer_id}/inbox/{action_id} for an in-app action, checked."""
+    document = {
+        "action_id": action["action_id"],
+        "rule_id": action["rule_id"],
+        "message": MESSAGES[action["rule_id"]],
+        "sent_at": now,
+        "read_at": None,
+    }
+    check("inbox", document)
+    return document
+
+
+def _stop(
+    store: Automations,
+    action: Mapping[str, Any],
+    guard: Guardrails,
+    rules: Mapping[str, Mapping[str, Any]],
+) -> str | None:
+    """Why a due action may not go out now, or None."""
+    if not guard.enabled:
+        return "automations are paused"
+    rule = rules.get(action["rule_id"])
+    if rule is None or rule["status"] not in ACTING:
+        return f"the rule is {'gone' if rule is None else rule['status']}"
+    if action["channel"] not in READY_CHANNELS or action["rule_id"] not in MESSAGES:
+        return f"no {action['channel']} channel yet"
+    if rule["kind"] == MARKETING and not consents(
+        store.customer_document(action["customer_id"])
+    ):
+        return "no marketing consent"
+    return None
+
+
+def dispatch(
+    store: Automations, now: datetime, limit: int = DISPATCH_LIMIT
+) -> list[dict[str, Any]]:
+    """Send each treatment action that is due by now, after checking it
+    again; withhold the rest. The actions dispatched now, as updated, each
+    with its outcome: delivered or withheld. Dispatching again sends nothing
+    twice."""
+    guard = Guardrails.from_document(store.automation_settings())
+    rules = {rule["rule_id"]: rule for rule in store.list_rules()}
+    done = []
+    for action in store.due_actions(now, limit):
+        why = _stop(store, action, guard, rules)
+        if why is None:
+            updated = store.dispatch_action(
+                action["action_id"], DELIVERED, now, inbox_document(action, now)
+            )
+        else:
+            updated = store.dispatch_action(action["action_id"], WITHHELD, now, None)
+            if updated is not None:
+                logger.info(
+                    "%s withheld for %s: %s",
+                    action["rule_id"],
+                    action["customer_id"],
+                    why,
+                )
+        if updated is not None:
+            done.append(updated)
+    return done

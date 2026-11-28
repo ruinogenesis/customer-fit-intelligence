@@ -1,5 +1,6 @@
 """The rules service (T501): Pub/Sub pushes each new score entry here, and
-each change to an order (T506).
+each change to an order (T506); Cloud Scheduler calls the daily sweep
+(T505) and the dispatcher (T504).
 
 It runs as its own private Cloud Run service, cfi-rules, from the API's
 image (APP_MODULE in the Dockerfile). Cloud Run lets in only the push
@@ -26,6 +27,11 @@ Scheduler calls it each morning as its own service account, which Cloud Run
 lets in too. 200 with {"decided": n}; if sweeping fails, 500, and Scheduler
 tries again: sweeping again logs nothing twice.
 
+POST /dispatch sends what is due (T504; cfi_api.engine.dispatch): Cloud
+Scheduler calls it every minute, as the same account. 200 with
+{"sent": n, "withheld": m}; if it fails, 500, and the next minute's call
+picks up what is left: an action is sent at most once.
+
 Every decision goes on to BigQuery as the API's documents do (T507,
 cfi_api.export): with TOPIC set, the store writes its outbox entry with it,
 and the service publishes it once logged. One Pub/Sub could not take stays
@@ -48,7 +54,16 @@ from typing import Any
 
 from flask import Flask, current_app, request
 
-from cfi_api.engine import Automations, Scoring, decide, decide_on_issue, sweep
+from cfi_api.engine import (
+    DELIVERED,
+    WITHHELD,
+    Automations,
+    Scoring,
+    decide,
+    decide_on_issue,
+    dispatch,
+    sweep,
+)
 from cfi_api.export import action_entry, export_all
 from cfi_api.runtime import make_history, make_publisher, make_store
 
@@ -135,6 +150,29 @@ def sweep_now() -> tuple[dict[str, int], int]:
     return {"decided": len(decided)}, 200
 
 
+def dispatch_now() -> tuple[dict[str, int], int]:
+    store: Automations = current_app.extensions["cfi_store"]
+    now = datetime.now(UTC)
+    done = dispatch(store, now)
+    publisher = current_app.extensions["cfi_publisher"]
+    if publisher is not None and done:
+        entries = [action_entry(action) for action in done]
+        export_all(current_app.extensions["cfi_store"], publisher, entries, now)
+    for action in done:
+        logger.info(
+            "%s %s for %s (%s)",
+            action["rule_id"],
+            action["outcome"],
+            action["customer_id"],
+            action["channel"],
+        )
+    outcomes = [action["outcome"] for action in done]
+    return {
+        "sent": outcomes.count(DELIVERED),
+        "withheld": outcomes.count(WITHHELD),
+    }, 200
+
+
 def _logged(
     decided: list[dict[str, Any]], now: datetime, *, leftovers: bool = False
 ) -> None:
@@ -176,4 +214,5 @@ def create_rules_app(config: Mapping[str, Any] | None = None) -> Flask:
     )
     app.add_url_rule("/push", "push", push, methods=["POST"])
     app.add_url_rule("/sweep", "sweep", sweep_now, methods=["POST"])
+    app.add_url_rule("/dispatch", "dispatch", dispatch_now, methods=["POST"])
     return app

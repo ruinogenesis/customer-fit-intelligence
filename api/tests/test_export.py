@@ -55,6 +55,7 @@ NOT_EXPORTED = {
     "models": "nothing writes it yet (T310); its task decides",
     "users": "staff accounts (T303) stay out of analytics",
     "outbox": "the export's own queue",
+    "inbox": "a copy of what was sent in the app (T504); its action is exported",
 }
 
 needs_emulators = pytest.mark.skipif(
@@ -451,6 +452,7 @@ def _decision(n: int = 1) -> dict[str, Any]:
         "cost": 4_000,
         "send_at": T0,
         "outcome": None,
+        "dispatched_at": None,
     }
 
 
@@ -502,3 +504,17 @@ def test_export_all_sends_each_entry_then_the_leftovers_once() -> None:
     ]
     assert store.outbox == {}
     assert len(asked) == 1
+
+
+def test_a_sent_decision_is_a_new_row_written_when_it_went_out() -> None:
+    # T504: the dispatcher's update reaches raw.actions as the latest version.
+    sent = {
+        **_decision(),
+        "outcome": "delivered",
+        "dispatched_at": T0 + timedelta(hours=1),
+    }
+    entry = action_entry(sent)
+    assert entry.event_id != action_entry(_decision()).event_id
+    assert entry.created_at == T0 + timedelta(hours=1)
+    row = json.loads(entry.messages[0])
+    assert row["written_at"] == "2026-11-17T13:00:00+00:00"

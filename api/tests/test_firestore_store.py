@@ -405,6 +405,7 @@ def test_rule_status_and_actions_in_firestore() -> None:
         "cost": 0,
         "send_at": newest,
         "outcome": None,
+        "dispatched_at": None,
     }
     assert store.add_action(action)
     assert not store.add_action({**action, "arm": "holdout"})
@@ -459,6 +460,7 @@ def test_the_guardrails_in_firestore() -> None:
             "cost": 4_000,
             "send_at": at,
             "outcome": None,
+            "dispatched_at": None,
         }
 
     day = "2099-12-31"  # a day no other test spends on
@@ -568,6 +570,7 @@ def test_a_decision_and_its_outbox_entry_are_written_together_in_firestore() -> 
             "cost": 0,
             "send_at": T0,
             "outcome": None,
+            "dispatched_at": None,
         }
 
     # With a budget, in the decision's transaction (T502); without, a batch.
@@ -583,3 +586,61 @@ def test_a_decision_and_its_outbox_entry_are_written_together_in_firestore() -> 
         assert found["messages"] == list(entry.messages)
         store.sent(entry.event_id)
         assert not saved.get().exists
+
+
+@needs_emulator
+def test_the_dispatcher_in_firestore() -> None:
+    from cfi_api.export import action_entry
+    from cfi_api.firestore_store import FirestoreStore
+
+    client = firestore.Client(project="demo-cfi")
+    store = FirestoreStore(client, outbox=True)
+    tag = uuid.uuid4().hex[:8]
+    # Due long before any other test's actions, so it comes first (T504).
+    due = datetime(1990, 1, 1, tzinfo=UTC)
+
+    def action(n: int, arm: str) -> dict[str, Any]:
+        return {
+            "action_id": f"r-{tag}--ord_{n}",
+            "rule_id": "fad-protection",
+            "customer_id": f"cust_{tag}",
+            "arm": arm,
+            "channel": "in_app",
+            "dry_run": False,
+            "decided_at": due,
+            "trigger_at": due,
+            "cost": 0,
+            "send_at": due + timedelta(minutes=n),
+            "outcome": None,
+            "dispatched_at": None,
+        }
+
+    for n, arm in ((1, "treatment"), (2, "holdout"), (3, "treatment")):
+        assert store.add_action(action(n, arm))
+    found = store.due_actions(due + timedelta(minutes=2), 10)
+    assert [a["action_id"] for a in found if tag in a["action_id"]] == [
+        f"r-{tag}--ord_1"
+    ]
+    inbox = {
+        "action_id": f"r-{tag}--ord_1",
+        "rule_id": "fad-protection",
+        "message": "reliable-restaurants",
+        "sent_at": T0,
+        "read_at": None,
+    }
+    updated = store.dispatch_action(f"r-{tag}--ord_1", "delivered", T0, inbox)
+    assert updated is not None and updated["outcome"] == "delivered"
+    assert store.dispatch_action(f"r-{tag}--ord_1", "delivered", T0, inbox) is None
+    saved = client.document(f"customers/cust_{tag}/inbox/r-{tag}--ord_1").get()
+    assert saved.to_dict() == inbox
+    assert store.dispatch_action(f"r-{tag}--ord_3", "withheld", T0, None) is not None
+    later = store.due_actions(due + timedelta(minutes=5), 10)
+    assert [a for a in later if tag in a["action_id"]] == []
+    for n in (1, 2, 3):  # the outbox entries, gone so no other test sends them
+        store.sent(action_entry(action(n, "treatment")).event_id)
+    for n, outcome in ((1, "delivered"), (3, "withheld")):
+        entry = action_entry(
+            {**action(n, "treatment"), "outcome": outcome, "dispatched_at": T0}
+        )
+        assert client.document(f"outbox/{entry.event_id}").get().exists
+        store.sent(entry.event_id)

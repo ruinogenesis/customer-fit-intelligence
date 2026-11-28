@@ -30,6 +30,9 @@ ACTION_RESULTS: tuple[str, ...] = (
     "clicked",
     "redeemed",
     "failed",
+    # Stopped by a check at send time: automations paused, the rule no longer
+    # acting, or consent gone (T504).
+    "withheld",
 )
 
 
