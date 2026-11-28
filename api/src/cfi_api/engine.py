@@ -33,6 +33,11 @@ Service decisions go at once.
 Until the channels (T504) exist, every decision is logged as a dry run,
 whatever the rule's status: nothing is ever sent.
 
+Each decision records trigger_at (T507): when what it decided on happened,
+the scored or reported event's own time, or the sweep's. Uplift counts its
+outcome windows from there (bigquery/experiments.sql), so simulated history,
+whose events keep their own dates, measures as real history does.
+
 A rule decides at most once per order. An order is scored again as it is
 delivered and rated, and Pub/Sub may send one scoring twice; action_id is
 the rule and the order, so neither logs a second decision. A rule about a
@@ -324,6 +329,15 @@ def arm(rule_id: str, customer_id: str, holdout_share: float) -> str:
     return HOLDOUT if point < holdout_share else TREATMENT
 
 
+def moment(value: datetime | str) -> datetime:
+    """A time from a stored document: a datetime, or ISO 8601 text as a row of
+    raw.changes carries it (cfi_api.export)."""
+    found = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    if found.tzinfo is None:
+        raise ValueError(f"a time with no time zone: {value!r}")
+    return found
+
+
 def action_id(rule_id: str, order_id: str) -> str:
     return f"{rule_id}--{order_id}"
 
@@ -336,10 +350,12 @@ def action_document(
     worth: int,
     now: datetime,
     send_at: datetime,
+    trigger_at: datetime,
 ) -> dict[str, Any]:
     """The document for actions/{action_id}, checked; always a dry run until
-    the channels (T504). order_id is the order the decision is about: the
-    scored order, or the latest order before a customer went quiet."""
+    the channels (T504). order_id is what the decision is about: the scored
+    order, the latest order before a customer went quiet, or a Lovemark's
+    spell. trigger_at is when what it decided on happened (T507)."""
     document = {
         "action_id": action_id(rule["rule_id"], order_id),
         "rule_id": rule["rule_id"],
@@ -348,6 +364,7 @@ def action_document(
         "channel": fire.channel,
         "dry_run": True,
         "decided_at": now,
+        "trigger_at": trigger_at,
         "cost": worth,
         "send_at": send_at,
         "outcome": None,
@@ -615,10 +632,13 @@ class _Run:
         fire: Fire,
         worth: int,
         customer: Mapping[str, Any] | None = None,
+        *,
+        trigger_at: datetime,
     ) -> dict[str, Any] | None:
         """Put a rule's decision to fire through the guardrails, and log it if
         it passes: the action logged, or None. customer, when the caller has
-        read it already, saves reading it again for its consent."""
+        read it already, saves reading it again for its consent; trigger_at
+        is when what the rule decided on happened."""
         send_at = self.now
         if rule["kind"] == MARKETING:
             seen = self.seen.setdefault(customer_id, _Seen())
@@ -641,7 +661,7 @@ class _Run:
                 return None
             send_at = self.quiet or self.now
         document = action_document(
-            rule, customer_id, order_id, fire, worth, self.now, send_at
+            rule, customer_id, order_id, fire, worth, self.now, send_at, trigger_at
         )
         try:
             added = self.store.add_action(
@@ -676,6 +696,7 @@ def decide(store: Automations, scoring: Scoring, now: datetime) -> list[dict[str
         return []
     decided = []
     history = History(store, scoring.customer_id)
+    scored_at = moment(scoring.entry["at"])
     for rule in run.active(LOGIC):
         try:
             fire = LOGIC[rule["rule_id"]](scoring, rule["condition"], history)
@@ -686,7 +707,9 @@ def decide(store: Automations, scoring: Scoring, now: datetime) -> list[dict[str
         if fire is None:
             continue
         order_id = fire.order_id or scoring.entry["order_id"]
-        action = run.consider(rule, scoring.customer_id, order_id, fire, worth)
+        action = run.consider(
+            rule, scoring.customer_id, order_id, fire, worth, trigger_at=scored_at
+        )
         if action is not None:
             decided.append(action)
     return decided
@@ -719,6 +742,7 @@ def sweep(
                 candidate.fire,
                 worth,
                 candidate.customer,
+                trigger_at=now,
             )
             if action is not None:
                 decided.append(action)
@@ -736,6 +760,8 @@ def decide_on_issue(
     if run is None:
         return []
     decided = []
+    issues = [moment(issue["at"]) for issue in order["issues"]]
+    reported_at = min(issues, default=now)  # the first issue: what it acts on
     for rule in run.active(ON_ISSUE):
         try:
             fire = ON_ISSUE[rule["rule_id"]](order, rule["condition"])
@@ -746,7 +772,12 @@ def decide_on_issue(
         if fire is None:
             continue
         action = run.consider(
-            rule, order["customer_id"], order["order_id"], fire, worth
+            rule,
+            order["customer_id"],
+            order["order_id"],
+            fire,
+            worth,
+            trigger_at=reported_at,
         )
         if action is not None:
             decided.append(action)

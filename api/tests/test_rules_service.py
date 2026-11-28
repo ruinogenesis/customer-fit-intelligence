@@ -8,11 +8,12 @@ or 500 so Scheduler tries again.
 """
 
 import base64
+import dataclasses
 import json
 import logging
 import os
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -21,7 +22,7 @@ from flask import Flask
 
 from cfi_api import create_app, rules
 from cfi_api.engine import decide
-from cfi_api.export import MemoryPublisher
+from cfi_api.export import LEFTOVERS_PER_REQUEST, MemoryPublisher, action_entry
 from cfi_api.history import Spell
 from cfi_api.rules_service import create_rules_app, scoring
 from cfi_api.store import MemoryStore
@@ -196,6 +197,49 @@ def test_a_push_that_is_not_a_change_is_dropped_and_logged(
     assert store.list_actions(10) == []
 
 
+def test_each_decision_goes_on_to_bigquery(
+    rules_app: Flask, store: MemoryStore, reference_model: str
+) -> None:
+    # T507: as the API's documents, through the outbox and the topic.
+    rows = changes(reference_model, store)  # store has an outbox now
+    publisher = rules_app.extensions["cfi_publisher"] = MemoryPublisher()
+    client = rules_app.test_client()
+    for row in rows:
+        assert client.post("/push", json=envelope(row)).status_code == 204
+    decided = store.list_actions(1000)
+    sent = [json.loads(message) for message in publisher.sent]
+    assert {row["collection"] for row in sent} == {"actions"}
+    assert sorted(row["path"] for row in sent) == sorted(
+        f"actions/{action['action_id']}" for action in decided
+    )
+    assert store.outbox == {}
+
+
+def test_a_decision_pub_sub_did_not_take_waits_for_the_next_sweep(
+    rules_app: Flask, store: MemoryStore, reference_model: str
+) -> None:
+    rows = changes(reference_model, store)
+    publisher = rules_app.extensions["cfi_publisher"] = MemoryPublisher()
+    publisher.failing = True
+    client = rules_app.test_client()
+    for row in rows:
+        assert client.post("/push", json=envelope(row)).status_code == 204
+    decided = store.list_actions(1000)
+    assert decided and publisher.sent == []
+    assert sorted(store.outbox) == sorted(
+        action_entry(action).event_id for action in decided
+    )
+    # A minute on, the next sweep sends them, a few at a time.
+    for key, entry in list(store.outbox.items()):
+        store.outbox[key] = dataclasses.replace(
+            entry, created_at=entry.created_at - timedelta(minutes=2)
+        )
+    publisher.failing = False
+    assert client.post("/sweep").status_code == 200
+    assert len(publisher.sent) == min(len(decided), LEFTOVERS_PER_REQUEST)
+    assert len(store.outbox) == len(decided) - len(publisher.sent)
+
+
 def test_when_deciding_fails_pub_sub_is_asked_to_send_it_again(
     rules_app: Flask, store: MemoryStore, reference_model: str
 ) -> None:
@@ -247,7 +291,7 @@ def test_an_order_with_no_issue_is_left_unread(
     client = rules_app.test_client()
     assert client.post("/push", json=envelope(row)).status_code == 204
     # With an issue it is decided on, so a store that fails asks for it again.
-    order["issues"] = [{"issue_type": "cold", "reported_at": "2026-11-28T06:00:00Z"}]
+    order["issues"] = [{"issue_type": "cold", "at": "2026-11-28T06:00:00+00:00"}]
     row["document"] = json.dumps(order)
     assert client.post("/push", json=envelope(row)).status_code == 500
 
@@ -305,6 +349,11 @@ def test_the_service_has_two_endpoints(rules_app: Flask) -> None:
 def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     _clean_env(monkeypatch)
     assert create_rules_app().extensions["cfi_history"] is None
+    assert create_rules_app().extensions["cfi_publisher"] is None
+    monkeypatch.setenv("CFI_TOPIC", "raw-changes")
+    with pytest.raises(ValueError, match="TOPIC needs PROJECT"):
+        create_rules_app()
+    monkeypatch.delenv("CFI_TOPIC")
     monkeypatch.setenv("CFI_HISTORY", "nowhere")
     with pytest.raises(ValueError, match="HISTORY must be"):
         create_rules_app()

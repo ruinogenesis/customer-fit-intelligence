@@ -26,6 +26,7 @@ from google.cloud.firestore_v1.field_path import FieldPath
 
 from cfi_api.export import (
     OutboxEntry,
+    action_entry,
     outbox_document,
     outbox_entry,
     outbox_from_document,
@@ -334,9 +335,19 @@ class FirestoreStore(FirestoreReader):
     ) -> bool:
         check("actions", document)
         action = self._client.document(f"actions/{document['action_id']}")
+        # With an outbox, the decision's entry goes in the same unit (T507).
+        queued = None
+        if self._outbox:
+            entry = action_entry(document)
+            outbox = self._client.document(f"outbox/{entry.event_id}")
+            queued = outbox, outbox_document(entry)
         if day is None or budget is None:
+            batch = self._client.batch()
+            batch.create(action, document)
+            if queued is not None:
+                batch.create(*queued)
             try:
-                action.create(document)
+                batch.commit()
             except AlreadyExists:
                 return False
             return True
@@ -353,6 +364,8 @@ class FirestoreStore(FirestoreReader):
             if day_after is not None:
                 transaction.set(spending, day_after)
             transaction.create(action, document)
+            if queued is not None:
+                transaction.set(*queued)
             return True
 
         added: bool = run(self._client.transaction(max_attempts=MAX_ATTEMPTS))

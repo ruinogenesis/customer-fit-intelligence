@@ -17,6 +17,9 @@ The rules service's daily sweep reads each customer's current Lovemark
 spell from features.daily (T506: Lovemark advocacy), one query for every
 customer, where Firestore would read every score history.
 
+GET /experiments/{rule_id} counts, by arm, what followed a rule's decisions
+(T507), from experiments.outcomes (bigquery/experiments.sql).
+
 The SQL lives here, so it ships with the API it answers. Its tests run it
 on the DuckDB stand-in for BigQuery (api/tests/test_movement.py).
 """
@@ -48,6 +51,25 @@ LEFT JOIN (
 ) AS earlier
   ON earlier.customer_id = later.customer_id
 GROUP BY was, now
+"""
+
+
+# For @rule_id, by mode (a dry run or not) and arm: how many customers it
+# decided for (each customer's first decision), and for each outcome how
+# many are known at @horizon and how many came true (bigquery/experiments.sql).
+EXPERIMENT = """
+SELECT
+  dry_run,
+  arm,
+  COUNT(*) AS customers,
+  COUNTIF(reorder_14d IS NOT NULL) AS reorder_known,
+  COUNTIF(reorder_14d) AS reordered,
+  COUNTIF(churn_30d IS NOT NULL) AS churn_known,
+  COUNTIF(churn_30d) AS churned
+FROM experiments.outcomes(@horizon)
+WHERE rule_id = @rule_id
+GROUP BY dry_run, arm
+ORDER BY dry_run DESC, arm DESC
 """
 
 
@@ -208,6 +230,18 @@ class Day(NamedTuple):
     quadrants: dict[str, int]
 
 
+class ArmCounts(NamedTuple):
+    """One arm of one rule in one mode: its customers and their outcomes."""
+
+    dry_run: bool
+    arm: str
+    customers: int
+    reorder_known: int
+    reordered: int
+    churn_known: int
+    churned: int
+
+
 class Spell(NamedTuple):
     """A customer in the Lovemark quadrant, and the first day of that spell."""
 
@@ -237,6 +271,11 @@ class History(Protocol):
     def lovemarks(self, last_day: date) -> list[Spell]:
         """Each customer in the Lovemark quadrant on last_day, with the first
         day of that spell, by customer_id."""
+        ...
+
+    def experiment(self, rule_id: str, horizon: datetime) -> list[ArmCounts]:
+        """rule_id's customers and outcomes as known at horizon, by mode and
+        arm: dry runs first, then treatment before holdout."""
         ...
 
 
@@ -282,15 +321,38 @@ class BigQueryHistory:
         rows = self._query(LOVEMARKS, last_day=last_day)
         return [Spell(row["customer_id"], row["since"]) for row in rows]
 
-    def _query(self, sql: str, **params: date | str) -> list[Any]:
+    def experiment(self, rule_id: str, horizon: datetime) -> list[ArmCounts]:
+        rows = self._query(EXPERIMENT, rule_id=rule_id, horizon=horizon)
+        return [
+            ArmCounts(
+                bool(row["dry_run"]),
+                row["arm"],
+                *(
+                    int(row[name])
+                    for name in (
+                        "customers",
+                        "reorder_known",
+                        "reordered",
+                        "churn_known",
+                        "churned",
+                    )
+                ),
+            )
+            for row in rows
+        ]
+
+    def _query(self, sql: str, **params: datetime | date | str) -> list[Any]:
         # Imported only when used: it is slow to import.
         from google.cloud import bigquery
 
+        def kind(value: datetime | date | str) -> str:
+            if isinstance(value, str):
+                return "STRING"
+            return "TIMESTAMP" if isinstance(value, datetime) else "DATE"
+
         config = bigquery.QueryJobConfig(
             query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    name, "STRING" if isinstance(value, str) else "DATE", value
-                )
+                bigquery.ScalarQueryParameter(name, kind(value), value)
                 for name, value in params.items()
             ]
         )

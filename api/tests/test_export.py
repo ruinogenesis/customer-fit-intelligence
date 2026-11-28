@@ -31,8 +31,10 @@ from cfi_api.export import (
     LEFTOVERS_PER_REQUEST,
     MemoryPublisher,
     OutboxEntry,
+    action_entry,
     attributes,
     export,
+    export_all,
     message,
     outbox_document,
 )
@@ -42,13 +44,12 @@ URL = "/api/v1/events"
 T0 = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 RAW_SQL = Path(__file__).resolve().parents[2] / "bigquery/raw.sql"
 
-# The collections POST /events writes, each sent on to BigQuery with a view
-# in bigquery/raw.sql, and the rest, each with why not. A new collection
-# must join one or the other.
-EXPORTED = frozenset({"events", "customers", "orders", "scores"})
+# The collections sent on to BigQuery, each with a view in bigquery/raw.sql
+# (POST /events writes four; the rules service its decisions, T507), and the
+# rest, each with why not. A new collection must join one or the other.
+EXPORTED = frozenset({"events", "customers", "orders", "scores", "actions"})
 NOT_EXPORTED = {
     "rules": "admins' settings (T406); the dashboard reads them through the API",
-    "actions": "the uplift report (T507) decides how decisions reach BigQuery",
     "settings": "admins' guardrail settings (T502), not customer data",
     "budget": "a running total the guardrails keep (T502); actions hold the costs",
     "models": "nothing writes it yet (T310); its task decides",
@@ -432,3 +433,72 @@ def test_a_leftover_in_firestore_is_sent_by_a_later_request(
     got = pulled(topic[1], 3)
     assert leftover.event_id in {row["event_id"] for row in got}
     assert not db.document(f"outbox/{leftover.event_id}").get().exists
+
+
+# --- The rules service's decisions (T507) ---
+
+
+def _decision(n: int = 1) -> dict[str, Any]:
+    return {
+        "action_id": f"fee-sensitivity--ord_{n}",
+        "rule_id": "fee-sensitivity",
+        "customer_id": "cust_1",
+        "arm": "holdout",
+        "channel": "voucher",
+        "dry_run": True,
+        "decided_at": T0,
+        "trigger_at": T0 - timedelta(minutes=5),
+        "cost": 4_000,
+        "send_at": T0,
+        "outcome": None,
+    }
+
+
+def test_a_decision_is_a_row_of_raw_changes_with_a_uuid_from_its_path() -> None:
+    entry = action_entry(_decision())
+    path = "actions/fee-sensitivity--ord_1"
+    assert entry.event_id == str(uuid.uuid5(uuid.NAMESPACE_URL, path))
+    assert entry == action_entry(_decision())  # the same decision, the same row
+    assert entry.created_at == T0
+    (sent,) = entry.messages
+    row = json.loads(sent)
+    assert (row["collection"], row["path"], row["event_id"]) == (
+        "actions",
+        path,
+        entry.event_id,
+    )
+    assert json.loads(row["document"])["trigger_at"] == "2026-11-17T11:55:00+00:00"
+    assert attributes(sent) == {"collection": "actions"}
+    outbox_document(entry)  # fits outbox/{event_id}
+
+
+def test_a_store_with_an_outbox_keeps_each_new_decision_there() -> None:
+    store = MemoryStore(outbox=True)
+    assert store.add_action(_decision(1), day="2026-11-17", budget=10_000)
+    assert not store.add_action(_decision(1), day="2026-11-17", budget=10_000)
+    assert store.add_action(_decision(2))
+    assert sorted(store.outbox) == sorted(
+        action_entry(_decision(n)).event_id for n in (1, 2)
+    )
+    plain = MemoryStore()  # no topic, so no outbox
+    assert plain.add_action(_decision(1))
+    assert plain.outbox == {}
+
+
+def test_export_all_sends_each_entry_then_the_leftovers_once() -> None:
+    store = MemoryStore(outbox=True)
+    for n in (1, 2, 3):
+        store.add_action(_decision(n))  # each written at T0
+    asked: list[datetime] = []
+    unsent = store.unsent
+    store.unsent = lambda before, limit: asked.append(before) or unsent(before, limit)  # type: ignore[method-assign]
+    publisher = MemoryPublisher()
+    entries = [action_entry(_decision(n)) for n in (1, 2)]
+    export_all(store, publisher, entries, T0 + timedelta(minutes=2))
+    assert [json.loads(m)["path"] for m in publisher.sent] == [
+        "actions/fee-sensitivity--ord_1",
+        "actions/fee-sensitivity--ord_2",
+        "actions/fee-sensitivity--ord_3",  # the leftover
+    ]
+    assert store.outbox == {}
+    assert len(asked) == 1

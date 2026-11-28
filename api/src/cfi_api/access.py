@@ -105,6 +105,7 @@ ACCESS: dict[tuple[str, str], Rule] = {
     ("overview.Overview", "GET"): Rule("viewer"),
     ("overview.Trend", "GET"): Rule("viewer"),
     ("automations.RuleList", "GET"): Rule("viewer"),
+    ("experiments.Experiment", "GET"): Rule("viewer"),
     ("models.Promote", "POST"): Rule("admin"),
 }
 

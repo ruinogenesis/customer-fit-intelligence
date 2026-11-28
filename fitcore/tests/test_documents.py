@@ -128,6 +128,7 @@ def _examples() -> dict[str, dict[str, Any]]:
             "channel": "push",
             "dry_run": True,
             "decided_at": T0,
+            "trigger_at": T0,
             "cost": 4000,
             "send_at": T0,
             "outcome": None,

@@ -46,7 +46,7 @@ from fitcore.documents import check, customer_document, order_document
 from fitcore.model import LATENTS, QUADRANTS
 from fitcore.scoring import Applied, Customer, Explanation, Order, Scores
 
-from cfi_api.export import OutboxEntry, outbox_document, outbox_entry
+from cfi_api.export import OutboxEntry, action_entry, outbox_document, outbox_entry
 from cfi_api.model_registry import (
     LIVE,
     ModelEntry,
@@ -330,6 +330,9 @@ class Store(Reader, Browser, Protocol):
         the action's cost would take budget/{day} past budget, whichever its
         arm; a treatment action's cost is added to that day's spend in the
         same unit as the action itself.
+
+        With an outbox (T507), the action's outbox entry (export.action_entry)
+        is added in the same unit too, for the caller to publish.
         """
         ...
 
@@ -693,6 +696,9 @@ class MemoryStore:
     ) -> bool:
         check("actions", document)
         path = f"actions/{document['action_id']}"
+        entry = action_entry(document) if self.has_outbox else None
+        if entry is not None:
+            outbox_document(entry)  # checks what Firestore would get
         with self._lock:
             if path in self.documents:
                 return False
@@ -702,6 +708,8 @@ class MemoryStore:
                 if day_after is not None:
                     self.documents[f"budget/{day}"] = _as_firestore(day_after)
             self.documents[path] = _as_firestore(document)
+            if entry is not None:
+                self.outbox[entry.event_id] = entry
             return True
 
     def customer_actions(

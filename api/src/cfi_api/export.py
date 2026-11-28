@@ -13,12 +13,17 @@ message can reach BigQuery twice; the views in bigquery/raw.sql keep one
 row per (event_id, path). Without TOPIC nothing is exported.
 
 Each message also carries its collection as the attribute "collection", so
-a subscription can take one collection only: the rules service's takes
-score entries (T501).
+a subscription can take one collection only: the rules service's take score
+entries (T501) and orders (T506).
+
+The rules service exports its decisions the same way (T507): each new
+actions/{action_id} gets an outbox entry in its own transaction, published
+once the decision is logged (action_entry).
 """
 
 import json
 import logging
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -85,6 +90,16 @@ def outbox_entry(
         tuple(message(path, doc, event_id, written_at) for path, doc in documents),
         written_at,
     )
+
+
+def action_entry(document: Mapping[str, Any]) -> OutboxEntry:
+    """The entry for a rule's decision, actions/{action_id} (T507), written at
+    its decided_at. A decision has no event of its own: its row carries a
+    UUID made from its path, so the same decision always makes the same row.
+    """
+    path = f"actions/{document['action_id']}"
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, path))
+    return outbox_entry(event_id, [(path, document)], document["decided_at"])
 
 
 def outbox_document(entry: OutboxEntry) -> dict[str, Any]:
@@ -163,8 +178,15 @@ def export(
     Stops at the first failure and logs it, but never raises: the event is
     saved either way, and what was not sent stays in the outbox.
     """
+    export_all(outbox, publisher, [] if entry is None else [entry], now)
+
+
+def export_all(
+    outbox: Outbox, publisher: Publisher, entries: Sequence[OutboxEntry], now: datetime
+) -> None:
+    """export() for any number of entries: each, then the leftovers once."""
     try:
-        if entry is not None:
+        for entry in entries:
             publisher.publish(entry.messages)
             outbox.sent(entry.event_id)
         for leftover in outbox.unsent(now - LEFTOVER_AGE, LEFTOVERS_PER_REQUEST):
