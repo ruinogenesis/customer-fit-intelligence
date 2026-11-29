@@ -130,6 +130,14 @@ def test_nps_cuts_must_be_ten_and_increasing() -> None:
         replace(DEFAULT_OUTCOMES, nps_cuts=(0.0,) * 10)
 
 
+def test_message_effect_must_be_a_share() -> None:
+    assert DEFAULT_OUTCOMES.message_effect == 0.5  # T509: halves wait and stopping
+    with pytest.raises(ValueError, match="message_effect"):
+        replace(DEFAULT_OUTCOMES, message_effect=1.5)
+    with pytest.raises(ValueError, match="message_effect"):
+        replace(DEFAULT_OUTCOMES, message_effect=-0.1)
+
+
 def test_settings_must_be_finite() -> None:
     with pytest.raises(ValueError, match="finite"):
         replace(DEFAULT_OUTCOMES, pace=math.nan)

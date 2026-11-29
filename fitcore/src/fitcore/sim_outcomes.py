@@ -7,6 +7,11 @@ doc. Fit then changes what a customer does after an order:
 - the chance they stop ordering for good (churn): lower fit, higher chance;
 - their answer to an NPS survey, 0 to 10: higher fit, higher answers.
 
+A message from an automation rule about an order (T509) changes what the
+customer does after it: their chance of stopping and what is left of their
+wait both shrink by message_effect, so a rule's uplift over its holdout has
+something to find.
+
 Every weight and slope is zero or more, so these effects can only point the
 way the design says. The reorder and churn labels are not drawn here: they
 are read from the order history that this behaviour produces.
@@ -34,11 +39,14 @@ class TrueOutcomes:
     good is sigmoid(churn_base - churn_slope * (fit - FIT_MIDPOINT)).
     survey_rate: the share of orders that get an NPS question. nps_slope,
     nps_cuts: an answer is how many of the ten cuts lie below
-    nps_slope * fit plus logistic noise, so 0 to 10.
+    nps_slope * fit plus logistic noise, so 0 to 10. message_effect: when a
+    rule messages a customer about an order, the share taken off their
+    chance of stopping after it and off what is left, from the message on,
+    of their wait for the next order (T509).
 
     Raises ValueError for a negative weight, pace or slope, a value that is
-    not finite, a survey rate outside 0..1, or cuts that are not ten
-    strictly increasing numbers.
+    not finite, a survey rate or message effect outside 0..1, or cuts that
+    are not ten strictly increasing numbers.
     """
 
     w_fit: tuple[float, float]
@@ -50,6 +58,7 @@ class TrueOutcomes:
     nps_slope: float
     nps_cuts: tuple[float, ...]
     w_interaction: float = 0.0
+    message_effect: float = 0.5
 
     def __post_init__(self) -> None:
         numbers = [
@@ -62,6 +71,7 @@ class TrueOutcomes:
             self.nps_slope,
             *self.nps_cuts,
             self.w_interaction,
+            self.message_effect,
         ]
         if not all(math.isfinite(x) for x in numbers):
             raise ValueError("every outcome setting must be finite")
@@ -72,6 +82,10 @@ class TrueOutcomes:
         if not 0.0 <= self.survey_rate <= 1.0:
             raise ValueError(
                 f"survey_rate must be between 0 and 1, got {self.survey_rate}"
+            )
+        if not 0.0 <= self.message_effect <= 1.0:
+            raise ValueError(
+                f"message_effect must be between 0 and 1, got {self.message_effect}"
             )
         cuts = self.nps_cuts
         if len(cuts) != 10 or any(a >= b for a, b in pairwise(cuts)):
