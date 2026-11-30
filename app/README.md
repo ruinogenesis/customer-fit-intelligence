@@ -21,10 +21,19 @@ only. Then a home screen. Restaurants come with T602.
    `firebase.json`. They hold the Web API key, so they stay out of git
    (the repo's `.gitignore`): each machine makes its own. Android's Google
    sign-in also needs the machine's debug SHA-1 in the Firebase Android app.
+5. iOS: FlutterFire's iOS step needs Ruby's `xcodeproj`. With Homebrew's
+   Ruby, which CocoaPods brings, and no `sudo`:
+   `export PATH="/opt/homebrew/opt/ruby/bin:$PATH" && gem install xcodeproj`,
+   then `flutterfire configure` in that terminal. `ios/Runner/Info.plist`
+   carries dev's reversed iOS client id as a URL scheme, so Google sign-in
+   can return to the app; for another Firebase project, put that project's
+   `REVERSED_CLIENT_ID` (from its `GoogleService-Info.plist`) there instead.
 
 ## Run and test
 
     flutter run -d chrome --web-port 5050
+    xcrun simctl boot "iPhone 18 Pro" && open -a DeviceHub   # then:
+    flutter run -d "iPhone 18 Pro"
     flutter analyze
     flutter test
 
