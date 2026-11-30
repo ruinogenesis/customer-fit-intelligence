@@ -35,14 +35,17 @@ def _part(data: dict[str, Any]) -> str:
 
 
 def token(
-    role: object = None, project: str = PROJECT, provider: str = "password"
+    role: object = None,
+    project: str = PROJECT,
+    provider: str = "password",
+    uid: str = "staff-1",
 ) -> str:
     """An emulator ID token for project, with role as its role claim if set."""
     now = int(time.time())
     claims: dict[str, Any] = {
         "iss": f"https://securetoken.google.com/{project}",
         "aud": project,
-        "sub": "staff-1",
+        "sub": uid,
         "iat": now,
         "exp": now + 3600,
         "auth_time": now,
@@ -62,6 +65,11 @@ def bearer(
 def guest(role: object = None) -> dict[str, str]:
     """A guest's header (T411): signed in anonymously."""
     return bearer(role, provider="anonymous")
+
+
+def customer(uid: str, role: object = None) -> dict[str, str]:
+    """A customer's header (T601): signed in with Google, no staff role."""
+    return {"Authorization": f"Bearer {token(role, provider='google.com', uid=uid)}"}
 
 
 @pytest.fixture(autouse=True)
@@ -312,3 +320,32 @@ def test_the_openapi_document_names_who_may_post(client: FlaskClient) -> None:
     for post in (events, score):
         assert {"401", "403"} <= set(post["responses"])
     assert "security" not in spec["paths"]["/api/v1/health"]["get"]
+
+
+def test_a_customer_sends_events_about_themselves_only(
+    app: Flask, client: FlaskClient
+) -> None:
+    # T601: the ordering app sends with the customer's own token.
+    mine = customer(EVENT["customer_id"])
+    assert client.post(EVENTS, json=EVENT, headers=mine).status_code == 201
+    assert saved(app)
+    someone_else = {**EVENT, "customer_id": "another-customer"}
+    response = client.post(EVENTS, json=someone_else, headers=mine)
+    assert response.status_code == 403
+    assert response.get_json()["message"] == (
+        "A customer may send events about themselves only."
+    )
+    # Nothing else opens for them, and a body that isn't an event gets nothing.
+    assert client.post(EVENTS, data="not json", headers=mine).status_code == 403
+    assert client.post(SCORE, json=EVENT, headers=mine).status_code == 403
+    assert client.get("/api/v1/customers", headers=mine).status_code == 403
+
+
+def test_a_guest_or_a_staff_role_is_not_a_customer(client: FlaskClient) -> None:
+    uid = EVENT["customer_id"]
+    for headers in [
+        {"Authorization": f"Bearer {token(provider='anonymous', uid=uid)}"},
+        customer(uid, role="viewer"),
+        customer(uid, role="analyst"),
+    ]:
+        assert client.post(EVENTS, json=EVENT, headers=headers).status_code == 403

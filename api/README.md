@@ -18,13 +18,18 @@ Settings come from `CFI_*` environment variables (the prefix is dropped):
 - `CFI_AUTH`: `firebase` checks who may call what (below); unset, as
   locally, nothing is checked.
 - `CFI_WRITE_KEY`: the integration key that opens `POST /events` in the
-  header `X-CFI-Key`; it needs `CFI_AUTH`.
+  header `X-CFI-Key`, for servers; it needs `CFI_AUTH`.
 - `CFI_TOPIC`: the Pub/Sub topic that takes every saved document on to
   BigQuery (below); it needs `CFI_PROJECT`. Unset, nothing is exported.
 - `CFI_HISTORY`: `bigquery` reads BigQuery in `CFI_PROJECT`: the daily
   snapshots for movement on `/matrix`, and raw for `/drivers`. Unset, both
   answer 503. The rules service reads the daily snapshots too, for Lovemark
   advocacy (T506); unset there, that rule decides nothing.
+- `CFI_APP_ORIGINS`: the web origins the ordering app's web build may call
+  from, separated by spaces, such as `http://localhost:5050` on dev (T601,
+  `cfi_api.cors`). A browser calls the API from another origin only if its
+  answers name that origin; who may call what is still checked as below.
+  Unset, no other origin is named.
 
 Run it locally with the reference model, from the repo root:
 
@@ -294,13 +299,17 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | `GET /health`, `/docs`, `/openapi.json` | anyone |
 | `GET /customers`, `/customers/{id}` and its `/scores`, `/orders` and `/actions`, `/matrix`, `/overview` and `/overview/trend`, `/drivers`, `/models` and `/models/{version}/card` | every staff role |
 | `POST /score` | analysts and admins |
-| `POST /events` | admins, and the ordering app with the integration key |
+| `POST /events` | admins; a customer, about themselves (T601); servers with the integration key |
 | `POST /models/{version}/promote` | admins |
 | anything the table does not list | admins |
 
 Staff send a Firebase ID token as `Authorization: Bearer <token>`. Its
 `role` claim ranks viewer < analyst < admin, and a role may do what the
-roles below it may. The ordering app sends the key in `X-CFI-Key` instead.
+roles below it may. A customer of the ordering app sends their own token,
+from signing in with Google: it opens `POST /events` for events whose
+`customer_id` is their Firebase user id, and nothing else. A token with no
+role is a customer's; a guest's is not. A server sends the key in
+`X-CFI-Key` instead.
 No valid token (or key, where one is enough) gets 401 `unauthorized`; a
 role that ranks too low gets 403 `forbidden`. Only the token is checked, so
 a role taken away works until that token expires, within an hour.
