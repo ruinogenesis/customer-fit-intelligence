@@ -136,6 +136,45 @@ jobs:
         run: npm test
         working-directory: dashboard
 
+  app:
+    name: app (analyze + test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+
+      - name: Stand in for the Firebase settings
+        # lib/firebase_options.dart holds the Web API key, so it stays out of
+        # git (T601); analyze and the tests need its names, not its values.
+        run: |
+          cat > lib/firebase_options.dart <<'DART'
+          import 'package:firebase_core/firebase_core.dart';
+
+          class DefaultFirebaseOptions {
+            static FirebaseOptions get currentPlatform =>
+                throw UnsupportedError('CI has no Firebase settings.');
+          }
+          DART
+
+      - name: Get the packages, as locked
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
   container:
     name: container (build + health)
     runs-on: ubuntu-latest
@@ -231,7 +270,7 @@ jobs:
     name: deploy to dev
     # A merge: a push to main, and only after every check above passed.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fitcore, api, emulator, dashboard, container, pre-commit]
+    needs: [fitcore, api, emulator, dashboard, app, container, pre-commit]
     runs-on: ubuntu-latest
     # One deploy at a time, in merge order. A newer merge that is waiting
     # replaces an older one that is waiting; a running deploy is never cut off.

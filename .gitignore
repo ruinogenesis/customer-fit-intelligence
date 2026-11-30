@@ -30,6 +30,13 @@ node_modules/
 .firebase/
 *-debug.log
 
+# The ordering app's Firebase settings hold the Web API key: each machine
+# makes them with flutterfire configure (app/README.md, T601)
+/app/lib/firebase_options.dart
+/app/android/app/google-services.json
+/app/ios/Runner/GoogleService-Info.plist
+/app/firebase.json
+
 # Generated data: recreate it from the seed
 /data/
 
