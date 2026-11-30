@@ -10,9 +10,13 @@ that takes calls without Google credentials (T205). So with AUTH set to
 - A guest of the dashboard (T411) signs in anonymously, where the project
   allows it (the Anonymous provider in Firebase Auth), and ranks as a
   viewer: it reads what every role reads, and nothing more.
-- The ordering app may send events with the integration key in the header
-  X-CFI-Key instead (WRITE_KEY, from Secret Manager), as it has no staff
-  account. The key opens POST /events and nothing else.
+- A customer of the ordering app (T601) signs in with Google and sends
+  their own Firebase ID token: it opens POST /events for events about
+  themselves only, whose customer_id is their Firebase user id. A guest or
+  a token with a staff role is not a customer.
+- A server may send events with the integration key in the header X-CFI-Key
+  instead (WRITE_KEY, from Secret Manager). The key opens POST /events and
+  nothing else.
 
 No valid token (or key, where one is enough) gets 401; a valid token whose
 role ranks too low gets 403. A request ACCESS does not list needs an admin.
@@ -43,14 +47,14 @@ SECURITY_SCHEMES: dict[str, dict[str, Any]] = {
         "scheme": "bearer",
         "bearerFormat": "JWT",
         "description": "A Firebase ID token of a staff account, whose role "
-        "claim ranks high enough: viewer < analyst < admin.",
+        "claim ranks high enough: viewer < analyst < admin. For POST /events, "
+        "also a customer's own token, for events about that customer only.",
     },
     KEY: {
         "type": "apiKey",
         "in": "header",
         "name": KEY_HEADER,
-        "description": "The integration key of the ordering app: it opens "
-        "POST /events only.",
+        "description": "The integration key for servers: it opens POST /events only.",
     },
 }
 
@@ -64,11 +68,14 @@ class Rule:
     """Who may make one kind of request.
 
     role is the lowest role that may, or None for anyone, signed in or not;
-    key says whether the integration key is enough instead.
+    key says whether the integration key is enough instead; customer whether
+    a signed-in customer may too, about themselves (the JSON body's
+    customer_id is their user id).
     """
 
     role: str | None = None
     key: bool = False
+    customer: bool = False
 
     @property
     def security(self) -> list[dict[str, list[str]]]:
@@ -90,7 +97,7 @@ ACCESS: dict[tuple[str, str], Rule] = {
     ("health.Health", "GET"): ANYONE,
     ("api-docs.openapi_json", "GET"): ANYONE,
     ("api-docs.openapi_swagger_ui", "GET"): ANYONE,
-    ("events.Events", "POST"): Rule("admin", key=True),
+    ("events.Events", "POST"): Rule("admin", key=True, customer=True),
     ("score.Score", "POST"): Rule("analyst"),
     # The dashboard's reads (T311): every staff role.
     ("customers.Customers", "GET"): Rule("viewer"),
@@ -195,12 +202,21 @@ def require_access(
         claims = token_check(token) if token else None
         if claims is None:
             needs = f" or a valid {KEY_HEADER} header" if rule.key else ""
+            who = "a" if rule.customer else "a staff"
             abort(
                 401,
-                message=f"This request needs a staff sign-in token{needs}.",
+                message=f"This request needs {who} sign-in token{needs}.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        elif rank(role_of(claims)) < RANKS[rule.role]:
+        elif rank(role_of(claims)) >= RANKS[rule.role]:
+            return
+        elif rule.customer and is_customer(claims):
+            body = request.get_json(silent=True)
+            if not isinstance(body, Mapping) or body.get("customer_id") != claims.get(
+                "uid", claims.get("sub")
+            ):
+                abort(403, message="A customer may send events about themselves only.")
+        else:
             abort(403, message=f"This request needs the {rule.role} role or higher.")
 
 
@@ -216,6 +232,12 @@ def role_of(claims: Mapping[str, Any]) -> object:
     ):
         return GUEST
     return claims.get("role")
+
+
+def is_customer(claims: Mapping[str, Any]) -> bool:
+    """Whether a token is a customer's: one with no staff role. A guest is
+    not a customer: it counts as a viewer."""
+    return rank(role_of(claims)) == 0
 
 
 def rank(role: object) -> int:

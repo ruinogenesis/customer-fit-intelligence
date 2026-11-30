@@ -19,6 +19,7 @@ from cfi_api import (
     score,
 )
 from cfi_api.access import SECURITY_SCHEMES, require_access
+from cfi_api.cors import allow_origins
 from cfi_api.errors import CfiApi
 from cfi_api.runtime import (
     load_model,
@@ -62,6 +63,9 @@ DEFAULTS: dict[str, Any] = {
     # Where /matrix reads movement between two dates (cfi_api.history, T313):
     # "bigquery", in PROJECT. None reads no history: movement answers 503.
     "HISTORY": None,
+    # The web origins the ordering app may call from, separated by spaces
+    # (cfi_api.cors, T601); None answers no other origin.
+    "APP_ORIGINS": None,
 }
 
 
@@ -72,7 +76,8 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     MODEL_PATH. Tests pass their own config. Raises ValueError for a model
     with only a path or only a version, a model file and a registry both,
     an unknown store or registry, an unknown AUTH, a write key that would
-    not be checked, a topic without a project or an unknown history.
+    not be checked, a topic without a project, an unknown history or an
+    app origin that is not one.
     """
     # No static files: the API serves only its endpoints.
     app = Flask(__name__, static_folder=None)
@@ -98,6 +103,7 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     require_access(
         app, app.config["AUTH"], app.config["PROJECT"], app.config["WRITE_KEY"]
     )
+    allow_origins(app, app.config["APP_ORIGINS"])
     api = CfiApi(app)
     for name, scheme in SECURITY_SCHEMES.items():
         api.spec.components.security_scheme(name, scheme)
