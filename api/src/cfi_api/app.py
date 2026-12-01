@@ -18,6 +18,7 @@ from cfi_api import (
     models,
     orders,
     overview,
+    profiles,
     score,
 )
 from cfi_api.access import SECURITY_SCHEMES, require_access
@@ -124,4 +125,5 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     api.register_blueprint(experiments.blp, url_prefix=API_PREFIX)
     api.register_blueprint(catalog.blp, url_prefix=API_PREFIX)
     api.register_blueprint(orders.blp, url_prefix=API_PREFIX)
+    api.register_blueprint(profiles.blp, url_prefix=API_PREFIX)
     return app

@@ -60,6 +60,7 @@ NOT_EXPORTED = {
     "orders carry the restaurant id",
     "receipts": "what was bought and paid (T603); its order_placed is exported, "
     "with the basket and the fees",
+    "profiles": "a customer's delivery address (T614): kept for delivery alone",
 }
 
 needs_emulators = pytest.mark.skipif(

@@ -711,3 +711,29 @@ def test_a_restaurant_is_found_and_a_receipt_is_kept_once_in_firestore() -> None
     with pytest.raises(DocumentError):
         store.add_receipt({**receipt, "order_id": f"{order_id}-x", "total": 1})
     assert store.find_receipt(order_id) == receipt
+
+
+@needs_emulator
+def test_a_delivery_address_is_saved_replaced_and_deleted_in_firestore() -> None:
+    # T614: one profile per customer, written over, and gone when deleted.
+    from cfi_api.firestore_store import FirestoreStore
+
+    store = FirestoreStore(firestore.Client(project="demo-cfi"))
+    customer_id = f"cust-{uuid.uuid4().hex[:8]}"
+    profile = {
+        "customer_id": customer_id,
+        "address": "1 Silom Road, Bangkok 10500",
+        "courier_note": "",
+        "updated_at": T0,
+    }
+    assert store.find_profile(customer_id) is None
+    store.put_profile(profile)
+    assert store.find_profile(customer_id) == profile
+    moved = {**profile, "address": "99/1 Soi Sukhumvit 31", "courier_note": "Gate 2"}
+    store.put_profile(moved)
+    assert store.find_profile(customer_id) == moved
+    with pytest.raises(DocumentError):
+        store.put_profile({**profile, "address": ""})
+    store.delete_profile(customer_id)
+    assert store.find_profile(customer_id) is None
+    store.delete_profile(customer_id)

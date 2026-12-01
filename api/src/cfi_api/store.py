@@ -339,6 +339,19 @@ class Store(Reader, Browser, Protocol):
         the order has one already: a receipt is never written over (T603)."""
         ...
 
+    def find_profile(self, customer_id: str) -> dict[str, Any] | None:
+        """profiles/{customer_id}, or None (T614)."""
+        ...
+
+    def put_profile(self, document: dict[str, Any]) -> None:
+        """Write profiles/{customer_id}, checked first, over whatever was
+        there (T614)."""
+        ...
+
+    def delete_profile(self, customer_id: str) -> None:
+        """Delete profiles/{customer_id}, if there is one (T614)."""
+        ...
+
     def add_action(
         self,
         document: dict[str, Any],
@@ -749,6 +762,20 @@ class MemoryStore:
             if path in self.documents:
                 raise ReceiptExists(document["order_id"])
             self.documents[path] = _as_firestore(document)
+
+    def find_profile(self, customer_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return copy.deepcopy(self.documents.get(f"profiles/{customer_id}"))
+
+    def put_profile(self, document: dict[str, Any]) -> None:
+        check("profiles", document)
+        with self._lock:
+            path = f"profiles/{document['customer_id']}"
+            self.documents[path] = _as_firestore(document)
+
+    def delete_profile(self, customer_id: str) -> None:
+        with self._lock:
+            self.documents.pop(f"profiles/{customer_id}", None)
 
     def set_rule_status(
         self, rule_id: str, status: str, now: datetime
