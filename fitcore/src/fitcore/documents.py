@@ -16,7 +16,8 @@ whole satang. Scores are between 0 and 1.
 Each later task adds its own fields here: consent on customers (T610); the
 automation guardrails' settings and daily budgets (T502); the restaurants
 and their menus the ordering app shows (T602); the receipts of the orders
-it places (T603); each customer's delivery address (T614).
+it places (T603); each customer's delivery address (T614), and each
+order's copy of it (T603).
 
 customer_document and order_document (and their inverses) convert
 fitcore.scoring's Customer and Order, for the API and for Cloud Functions.
@@ -649,6 +650,31 @@ class ProfileDocument(StrictSchema):
     updated_at = _time("When the customer last changed it")
 
 
+class DeliveryDocument(StrictSchema):
+    """deliveries/{order_id}: where an order went, copied from the profile
+    when it was paid for (T603).
+
+    Its own document, so Firestore's TTL policy deletes it 30 days on and
+    the receipt stays; a later change to the profile leaves it as it was.
+    """
+
+    order_id = _id("The order: its receipts/{order_id}")
+    customer_id = _id("Whose order")
+    address = fields.String(
+        required=True,
+        validate=validate.Length(min=1, max=LONGEST_ADDRESS),
+        metadata={"description": "Where it went, as the profile said then"},
+    )
+    courier_note = fields.String(
+        required=True,
+        validate=validate.Length(max=LONGEST_NOTE),
+        metadata={"description": "The note for the courier then; may be empty"},
+    )
+    expires_at = _time(
+        "When Firestore's TTL policy deletes it: 30 days after the order was paid for"
+    )
+
+
 class ModelDocument(StrictSchema):
     """models/{version}: a model version in the registry (T310)."""
 
@@ -772,6 +798,12 @@ COLLECTIONS: Mapping[str, Collection] = {
         ProfileDocument,
         "customer of the ordering app who saved a delivery address",
         "the API, for that customer (PUT /profiles/{customer_id}/address, T614)",
+    ),
+    "deliveries": Collection(
+        "deliveries/{order_id}",
+        DeliveryDocument,
+        "order paid for in the ordering app, for 30 days",
+        "the API, with the receipt (POST /orders, T603)",
     ),
     "outbox": Collection(
         "outbox/{event_id}",

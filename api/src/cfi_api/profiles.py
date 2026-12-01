@@ -5,8 +5,8 @@ note for the courier, and reads, changes and deletes it here, for
 themselves only (admins may too). It is kept in profiles/{customer_id},
 for delivery alone: the PDPA's contract basis, as the privacy notice says.
 It is not exported to BigQuery, not scored and not on the dashboard, and
-apps cannot read profiles/ in Firestore. Checkout (T603) is to copy it
-onto each order it delivers, for 30 days.
+apps cannot read profiles/ in Firestore. POST /orders (T603) needs it and
+copies it onto each order, in deliveries/{order_id}, for 30 days.
 """
 
 from datetime import UTC, datetime

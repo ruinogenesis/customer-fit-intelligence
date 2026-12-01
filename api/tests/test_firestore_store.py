@@ -703,14 +703,30 @@ def test_a_restaurant_is_found_and_a_receipt_is_kept_once_in_firestore() -> None
         "placed_at": T0,
         "promised_eta": T0 + timedelta(minutes=found["delivery_minutes"]),
     }
+    delivery = {
+        "order_id": order_id,
+        "customer_id": "cust_1",
+        "address": "1 Silom Road, Bangkok 10500",
+        "courier_note": "",
+        "expires_at": T0 + timedelta(days=30),
+    }
+    client = firestore.Client(project="demo-cfi")
     assert store.find_receipt(order_id) is None
-    store.add_receipt(receipt)
+    store.add_receipt(receipt, delivery)
     assert store.find_receipt(order_id) == receipt
+    assert client.document(f"deliveries/{order_id}").get().to_dict() == delivery
+    # Neither is written over, nor written at all when either fails a check.
+    moved = {**delivery, "address": "99/1 Soi Sukhumvit 31"}
     with pytest.raises(ReceiptExists):
-        store.add_receipt({**receipt, "charge_id": "sandbox_2"})
+        store.add_receipt({**receipt, "charge_id": "sandbox_2"}, moved)
+    other = f"{order_id}-x"
     with pytest.raises(DocumentError):
-        store.add_receipt({**receipt, "order_id": f"{order_id}-x", "total": 1})
+        store.add_receipt(
+            {**receipt, "order_id": other, "total": 1}, {**delivery, "order_id": other}
+        )
     assert store.find_receipt(order_id) == receipt
+    assert client.document(f"deliveries/{order_id}").get().to_dict() == delivery
+    assert not client.document(f"deliveries/{other}").get().exists
 
 
 @needs_emulator

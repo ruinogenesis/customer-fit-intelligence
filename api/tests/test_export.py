@@ -61,6 +61,7 @@ NOT_EXPORTED = {
     "receipts": "what was bought and paid (T603); its order_placed is exported, "
     "with the basket and the fees",
     "profiles": "a customer's delivery address (T614): kept for delivery alone",
+    "deliveries": "an order's copy of its address (T603), for delivery alone",
 }
 
 needs_emulators = pytest.mark.skipif(

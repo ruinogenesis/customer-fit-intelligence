@@ -67,6 +67,32 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "deliveries",
+      "fieldPath": "address",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "courier_note",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "customer_id",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "expires_at",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "order_id",
+      "indexes": []
+    },
+    {
       "collectionGroup": "events",
       "fieldPath": "event",
       "indexes": []

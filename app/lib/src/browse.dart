@@ -3,23 +3,28 @@ import 'package:material_ui/material_ui.dart';
 import 'accounts.dart';
 import 'addresses.dart';
 import 'catalog.dart';
+import 'checkout.dart';
+import 'orders.dart';
 import 'profile.dart';
 
 /// Home (T602): restaurants by name, and a search over every dish. A dish
 /// is two taps away either way: a restaurant, then the dish; or the search
-/// field, then a dish it found. The profile is in the top bar (T614).
+/// field, then a dish it found. The profile is in the top bar (T614), and
+/// the cart at the bottom once it holds something (T603).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.customer,
     required this.catalog,
     required this.addresses,
+    required this.orders,
     required this.onSignOut,
   });
 
   final Customer customer;
   final CatalogSource catalog;
   final Addresses addresses;
+  final Orders orders;
   final VoidCallback onSignOut;
 
   @override
@@ -27,14 +32,32 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<List<Restaurant>> _loading = widget.catalog.load();
+  late final Shop _shop = Shop(
+    customer: widget.customer,
+    catalog: widget.catalog,
+    addresses: widget.addresses,
+    orders: widget.orders,
+  );
+  late Future<Catalog> _loading = _load();
   String _query = '';
+
+  Future<Catalog> _load() async {
+    final catalog = await widget.catalog.load();
+    _shop.smallOrder = catalog.smallOrder;
+    return catalog;
+  }
 
   void _retry() {
     // A block, not an arrow: setState's callback must not return the Future.
     setState(() {
-      _loading = widget.catalog.load();
+      _loading = _load();
     });
+  }
+
+  @override
+  void dispose() {
+    _shop.cart.dispose();
+    super.dispose();
   }
 
   @override
@@ -61,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
           TextButton(onPressed: widget.onSignOut, child: const Text('Sign out')),
         ],
       ),
+      bottomNavigationBar: CartBar(shop: _shop),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -88,18 +112,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 Expanded(
-                  child: FutureBuilder<List<Restaurant>>(
+                  child: FutureBuilder<Catalog>(
                     future: _loading,
                     builder: (context, snapshot) {
                       if (snapshot.connectionState != ConnectionState.done) {
                         return const Center(child: CircularProgressIndicator());
                       }
                       if (snapshot.hasError) return _Problem(onRetry: _retry);
-                      final restaurants = snapshot.data!;
+                      final restaurants = snapshot.data!.restaurants;
                       if (_query.trim().isEmpty) {
-                        return _Restaurants(restaurants: restaurants);
+                        return _Restaurants(shop: _shop, restaurants: restaurants);
                       }
                       return _Results(
+                        shop: _shop,
                         query: _query.trim(),
                         found: search(restaurants, _query),
                       );
@@ -142,8 +167,9 @@ class _Problem extends StatelessWidget {
 }
 
 class _Restaurants extends StatelessWidget {
-  const _Restaurants({required this.restaurants});
+  const _Restaurants({required this.shop, required this.restaurants});
 
+  final Shop shop;
   final List<Restaurant> restaurants;
 
   @override
@@ -159,7 +185,7 @@ class _Restaurants extends StatelessWidget {
             subtitle: Text(restaurant.summary),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => RestaurantScreen(restaurant: restaurant),
+                builder: (_) => RestaurantScreen(shop: shop, restaurant: restaurant),
               ),
             ),
           ),
@@ -169,8 +195,9 @@ class _Restaurants extends StatelessWidget {
 }
 
 class _Results extends StatelessWidget {
-  const _Results({required this.query, required this.found});
+  const _Results({required this.shop, required this.query, required this.found});
 
+  final Shop shop;
   final String query;
   final List<Found> found;
 
@@ -185,23 +212,25 @@ class _Results extends StatelessWidget {
           ListTile(
             title: Text(hit.dish.name),
             subtitle: Text('${hit.restaurant.name}, ${baht(hit.dish.price)}'),
-            onTap: () => showDish(context, hit.restaurant, hit.dish),
+            onTap: () => showDish(context, shop, hit.restaurant, hit.dish),
           ),
       ],
     );
   }
 }
 
-/// A restaurant's menu, in its own order.
+/// A restaurant's menu, in its own order, with the cart at the bottom.
 class RestaurantScreen extends StatelessWidget {
-  const RestaurantScreen({super.key, required this.restaurant});
+  const RestaurantScreen({super.key, required this.shop, required this.restaurant});
 
+  final Shop shop;
   final Restaurant restaurant;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(restaurant.name)),
+      bottomNavigationBar: CartBar(shop: shop),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -217,7 +246,7 @@ class RestaurantScreen extends StatelessWidget {
                     title: Text(dish.name),
                     subtitle: Text(dish.description),
                     trailing: Text(baht(dish.price)),
-                    onTap: () => showDish(context, restaurant, dish),
+                    onTap: () => showDish(context, shop, restaurant, dish),
                   ),
               ],
             ),
@@ -228,8 +257,13 @@ class RestaurantScreen extends StatelessWidget {
   }
 }
 
-/// A dish, from its restaurant. Adding it to a cart comes with T603.
-Future<void> showDish(BuildContext context, Restaurant restaurant, Dish dish) {
+/// A dish, from its restaurant, and the way to add it to the cart (T603).
+Future<void> showDish(
+  BuildContext context,
+  Shop shop,
+  Restaurant restaurant,
+  Dish dish,
+) {
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -250,9 +284,12 @@ Future<void> showDish(BuildContext context, Restaurant restaurant, Dish dish) {
               const SizedBox(height: 12),
               Text(dish.description),
               const SizedBox(height: 24),
-              Text(
-                'Ordering comes soon.',
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              FilledButton(
+                onPressed: () async {
+                  final added = await addToCart(context, shop.cart, restaurant, dish);
+                  if (added && context.mounted) Navigator.of(context).pop();
+                },
+                child: const Text('Add to cart'),
               ),
             ],
           ),

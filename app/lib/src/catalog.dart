@@ -69,6 +69,30 @@ class Restaurant {
   }
 }
 
+/// The small-order fee (T603): added when the food comes to less than
+/// under, as POST /orders charges it. GET /catalog says what it is.
+class SmallOrder {
+  const SmallOrder({required this.fee, required this.under});
+
+  factory SmallOrder.fromJson(Map<String, dynamic> json) =>
+      SmallOrder(fee: json['fee'] as int, under: json['under'] as int);
+
+  /// In satang, as all money.
+  final int fee;
+  final int under;
+
+  /// The fee for food worth this much.
+  int feeFor(int food) => food < under ? fee : 0;
+}
+
+/// What GET /catalog answers: the open restaurants and the small-order fee.
+class Catalog {
+  const Catalog({required this.restaurants, required this.smallOrder});
+
+  final List<Restaurant> restaurants;
+  final SmallOrder smallOrder;
+}
+
 /// A dish that search found, with the restaurant it comes from.
 class Found {
   const Found(this.restaurant, this.dish);
@@ -112,8 +136,8 @@ List<Found> search(List<Restaurant> restaurants, String query) {
 
 /// Where the app gets the catalog, so tests can stand in for the API.
 abstract class CatalogSource {
-  /// Every open restaurant, by name, with its menu.
-  Future<List<Restaurant>> load();
+  /// Every open restaurant, by name, with its menu, and the small-order fee.
+  Future<Catalog> load();
 }
 
 /// The API answered with something other than 200.
@@ -143,9 +167,9 @@ class ApiCatalog implements CatalogSource {
   final Duration _timeout;
 
   @override
-  Future<List<Restaurant>> load() => _load().timeout(_timeout);
+  Future<Catalog> load() => _load().timeout(_timeout);
 
-  Future<List<Restaurant>> _load() async {
+  Future<Catalog> _load() async {
     final response = await _client.get(
       Uri.parse('$_base/api/v1/catalog'),
       headers: {'Authorization': 'Bearer ${await _accounts.idToken()}'},
@@ -154,9 +178,12 @@ class ApiCatalog implements CatalogSource {
       throw CatalogRefused(response.statusCode, response.body);
     }
     final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-    return [
-      for (final restaurant in body['restaurants'] as List<dynamic>)
-        Restaurant.fromJson(restaurant as Map<String, dynamic>),
-    ];
+    return Catalog(
+      restaurants: [
+        for (final restaurant in body['restaurants'] as List<dynamic>)
+          Restaurant.fromJson(restaurant as Map<String, dynamic>),
+      ],
+      smallOrder: SmallOrder.fromJson(body['small_order'] as Map<String, dynamic>),
+    );
   }
 }

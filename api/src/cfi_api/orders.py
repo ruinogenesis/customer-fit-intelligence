@@ -3,10 +3,12 @@
 The app sends what is in the cart, the test card and the total it showed.
 The API prices the order again from the catalog (cfi_api.pricing), so the
 app's prices are never trusted: if the total is not what the app showed,
-the order is refused with 409 and nothing is charged. Otherwise the card
-is charged (cfi_api.payments), the receipt is kept (receipts/{order_id})
-and order_placed goes through the same steps as POST /events, so the order
-is scored like any other.
+the order is refused with 409 and nothing is charged; so is an order from
+a customer with no delivery address in their profile (T614). Otherwise
+the card is charged (cfi_api.payments), the receipt is kept
+(receipts/{order_id}) with a copy of the address it goes to
+(deliveries/{order_id}, deleted 30 days on), and order_placed goes through
+the same steps as POST /events, so the order is scored like any other.
 
 The app makes order_id once per checkout. Sending the same order again,
 say after a lost connection, answers with its receipt and 200, and
@@ -40,6 +42,10 @@ blp = Blueprint("orders", __name__, description="Orders from the ordering app")
 # The most of one dish, and of different dishes, one order may have.
 MOST_OF_A_DISH = 20
 MOST_DISHES = 50
+
+# How long an order keeps its copy of the delivery address (T614's choice):
+# long enough for issue reports and refunds (T606), then Firestore deletes it.
+DELIVERY_RETENTION = timedelta(days=30)
 
 # Where each order's order_placed event_id comes from: the same order, the
 # same event, however often it is sent.
@@ -181,8 +187,9 @@ class Orders(MethodView):
     @blp.alt_response(
         409,
         schema=ErrorSchema,
-        description="The restaurant is closed, a dish is gone, the total has "
-        "changed, or the order_id was used for another order: nothing charged",
+        description="No delivery address saved, the restaurant is closed, a "
+        "dish is gone, the total has changed, or the order_id was used for "
+        "another order: nothing charged",
     )
     @blp.doc(security=ACCESS["orders.Orders", "POST"].security)
     def post(self, order: dict[str, Any]) -> Any:
@@ -191,6 +198,9 @@ class Orders(MethodView):
         found = db.find_receipt(order["order_id"])
         if found is not None:
             return again(found, order)
+        profile = db.find_profile(order["customer_id"])
+        if profile is None:
+            abort(409, description="Add a delivery address in your profile first.")
         restaurant = db.find_restaurant(order["restaurant_id"])
         if restaurant is None or not restaurant["open"]:
             abort(409, description="This restaurant isn't taking orders right now.")
@@ -225,8 +235,15 @@ class Orders(MethodView):
             "promised_eta": placed_at
             + timedelta(minutes=restaurant["delivery_minutes"]),
         }
+        delivery = {
+            "order_id": order["order_id"],
+            "customer_id": order["customer_id"],
+            "address": profile["address"],
+            "courier_note": profile["courier_note"],
+            "expires_at": placed_at + DELIVERY_RETENTION,
+        }
         try:
-            db.add_receipt(receipt)
+            db.add_receipt(receipt, delivery)
         except ReceiptExists:
             # The same order, sent twice at once: the other one kept it.
             kept = db.find_receipt(order["order_id"])

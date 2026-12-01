@@ -1,10 +1,13 @@
 """T603: POST /orders prices an order, takes payment in the sandbox, keeps
-its receipt and scores its order_placed; and what it costs (cfi_api.pricing)."""
+its receipt and a 30-day copy of its delivery address, and scores its
+order_placed; and what it costs (cfi_api.pricing)."""
 
 import copy
+import json
 import logging
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,13 +17,14 @@ from test_access import PROJECT, bearer, customer, guest
 
 from cfi_api import create_app, pricing
 from cfi_api.access import ACCESS, EMULATOR
-from cfi_api.orders import order_placed
+from cfi_api.orders import DELIVERY_RETENTION, order_placed
 from cfi_api.payments import DECLINED_CARD, SANDBOX_CARD, Charge, SandboxPayments
 from cfi_api.runtime import load_model
 from cfi_api.store import MemoryStore
 
 T0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 ORDERS = "/api/v1/orders"
+INDEXES = Path(__file__).parents[2] / "firestore.indexes.json"
 
 KRUA: dict[str, Any] = {
     "restaurant_id": "rest-00",
@@ -76,7 +80,19 @@ def _app(**config: Any) -> Flask:
     app.extensions["cfi_payments"] = Recorder()
     store = memory(app)
     store.put_restaurant(KRUA)
+    for customer_id in ("cust-1", "cust-2"):
+        store.put_profile(home(customer_id))
     return app
+
+
+def home(customer_id: str) -> dict[str, Any]:
+    """A delivery address in the profile, which every order needs (T614)."""
+    return {
+        "customer_id": customer_id,
+        "address": "99/1 Soi Sukhumvit 31, Bangkok 10110",
+        "courier_note": "Leave it at the guard house",
+        "updated_at": T0,
+    }
 
 
 @pytest.fixture
@@ -184,6 +200,60 @@ def test_an_order_is_priced_paid_kept_and_scored(
     assert memory(app).find_customer("cust-1") is not None
     event = order_placed(kept)
     assert memory(app).find_event(event["event_id"]) is not None
+
+
+def test_an_order_keeps_a_copy_of_its_address_for_30_days(
+    app: Flask, client: FlaskClient
+) -> None:
+    answer = client.post(ORDERS, json=ORDER)
+    assert answer.status_code == 201
+    placed_at = datetime.fromisoformat(answer.get_json()["placed_at"])
+    delivery = memory(app).documents["deliveries/ord-1"]
+    assert delivery == {
+        "order_id": "ord-1",
+        "customer_id": "cust-1",
+        "address": "99/1 Soi Sukhumvit 31, Bangkok 10110",
+        "courier_note": "Leave it at the guard house",
+        "expires_at": placed_at + DELIVERY_RETENTION,
+    }
+    assert DELIVERY_RETENTION == timedelta(days=30)
+    # The receipt keeps no address; a later change to the profile leaves the
+    # copy as it was.
+    assert "address" not in memory(app).documents["receipts/ord-1"]
+    memory(app).delete_profile("cust-1")
+    assert memory(app).documents["deliveries/ord-1"] == delivery
+    # Sent again after that, the order is still answered from its receipt.
+    assert client.post(ORDERS, json=ORDER).status_code == 200
+
+
+def test_an_order_needs_a_delivery_address_and_charges_nothing_without_one(
+    app: Flask, client: FlaskClient
+) -> None:
+    memory(app).delete_profile("cust-1")
+    answer = client.post(ORDERS, json=ORDER)
+    assert answer.status_code == 409
+    assert answer.get_json()["message"] == (
+        "Add a delivery address in your profile first."
+    )
+    assert charges(app) == []
+    assert memory(app).find_receipt("ord-1") is None
+    assert "deliveries/ord-1" not in memory(app).documents
+
+
+def test_the_ttl_policy_is_on_a_deliverys_expiry_and_nothing_is_indexed(
+    app: Flask, client: FlaskClient
+) -> None:
+    assert client.post(ORDERS, json=ORDER).status_code == 201
+    fields = set(memory(app).documents["deliveries/ord-1"])
+    overrides = [
+        override
+        for override in json.loads(INDEXES.read_text())["fieldOverrides"]
+        if override["collectionGroup"] == "deliveries"
+    ]
+    # Every field a delivery holds has a decision, and none is indexed.
+    assert sorted(o["fieldPath"] for o in overrides) == sorted(fields)
+    assert all(override["indexes"] == [] for override in overrides)
+    assert [o["fieldPath"] for o in overrides if o.get("ttl")] == ["expires_at"]
 
 
 def test_sending_an_order_again_returns_its_receipt_and_charges_once(
