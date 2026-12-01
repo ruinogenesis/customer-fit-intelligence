@@ -173,6 +173,12 @@ def _examples() -> dict[str, dict[str, Any]]:
             "placed_at": T0,
             "promised_eta": T0 + timedelta(minutes=30),
         },
+        "profiles": {
+            "customer_id": "cust_1",
+            "address": "99/1 Soi Sukhumvit 31, Khlong Toei Nuea, Watthana, Bangkok 10110",
+            "courier_note": "",
+            "updated_at": T0,
+        },
         "inbox": {
             "action_id": "act_1",
             "rule_id": "fad-protection",
@@ -218,7 +224,7 @@ def _examples() -> dict[str, dict[str, Any]]:
 # --- Every collection ---
 
 
-def test_there_are_fourteen_collections_with_an_example_each() -> None:
+def test_there_are_fifteen_collections_with_an_example_each() -> None:
     assert (
         set(COLLECTIONS)
         == set(_examples())
@@ -237,6 +243,7 @@ def test_there_are_fourteen_collections_with_an_example_each() -> None:
             "inbox",
             "restaurants",
             "receipts",
+            "profiles",
         }
     )
 
@@ -505,3 +512,15 @@ def test_a_receipts_sums_add_up() -> None:
         check("receipts", {**receipt, "total": 9500})
     with pytest.raises(DocumentError, match="gateway"):
         check("receipts", {**receipt, "gateway": "cash"})
+
+
+def test_an_address_is_short_and_a_note_may_be_empty() -> None:
+    # T614
+    profile = _examples()["profiles"]
+    check("profiles", {**profile, "courier_note": "Leave it at the guard house"})
+    with pytest.raises(DocumentError, match="address"):
+        check("profiles", {**profile, "address": ""})
+    with pytest.raises(DocumentError, match="address"):
+        check("profiles", {**profile, "address": "x" * 301})
+    with pytest.raises(DocumentError, match="courier_note"):
+        check("profiles", {**profile, "courier_note": "x" * 201})

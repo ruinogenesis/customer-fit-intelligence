@@ -16,7 +16,7 @@ whole satang. Scores are between 0 and 1.
 Each later task adds its own fields here: consent on customers (T610); the
 automation guardrails' settings and daily budgets (T502); the restaurants
 and their menus the ordering app shows (T602); the receipts of the orders
-it places (T603).
+it places (T603); each customer's delivery address (T614).
 
 customer_document and order_document (and their inverses) convert
 fitcore.scoring's Customer and Order, for the API and for Cloud Functions.
@@ -620,6 +620,35 @@ class ReceiptDocument(StrictSchema):
             raise ValidationError("total must be the food and both fees.")
 
 
+# How long a delivery address and a note for the courier may be (T614).
+LONGEST_ADDRESS = 300
+LONGEST_NOTE = 200
+
+
+class ProfileDocument(StrictSchema):
+    """profiles/{customer_id}: where a customer of the ordering app wants
+    orders delivered (T614).
+
+    Kept for delivery alone, on the contract basis of the PDPA: it is not
+    exported, scored or shown to staff screens, and apps cannot read it.
+    """
+
+    customer_id = _id("Whose: their Firebase user id")
+    address = fields.String(
+        required=True,
+        validate=validate.Length(min=1, max=LONGEST_ADDRESS),
+        metadata={"description": "Where to deliver, as the customer wrote it"},
+    )
+    courier_note = fields.String(
+        required=True,
+        validate=validate.Length(max=LONGEST_NOTE),
+        metadata={
+            "description": "For the courier, such as where to leave it; may be empty"
+        },
+    )
+    updated_at = _time("When the customer last changed it")
+
+
 class ModelDocument(StrictSchema):
     """models/{version}: a model version in the registry (T310)."""
 
@@ -737,6 +766,12 @@ COLLECTIONS: Mapping[str, Collection] = {
         ReceiptDocument,
         "order paid for in the ordering app",
         "the API (POST /orders, T603)",
+    ),
+    "profiles": Collection(
+        "profiles/{customer_id}",
+        ProfileDocument,
+        "customer of the ordering app who saved a delivery address",
+        "the API, for that customer (PUT /profiles/{customer_id}/address, T614)",
     ),
     "outbox": Collection(
         "outbox/{event_id}",

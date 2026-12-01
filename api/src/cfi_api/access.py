@@ -11,10 +11,11 @@ that takes calls without Google credentials (T205). So with AUTH set to
   allows it (the Anonymous provider in Firebase Auth), and ranks as a
   viewer: it reads what every role reads, and nothing more.
 - A customer of the ordering app (T601) signs in with Google and sends
-  their own Firebase ID token: it opens POST /events and POST /orders (T603)
-  for themselves only, where the body's customer_id is their Firebase user
-  id, and GET /catalog, which anyone signed in may read (T602). A guest or a
-  token with a staff role is not a customer.
+  their own Firebase ID token: it opens POST /events, POST /orders (T603)
+  and their delivery address (/profiles/{customer_id}/address, T614) for
+  themselves only, where the path's customer_id, or else the body's, is
+  their Firebase user id; and GET /catalog, which anyone signed in may read
+  (T602). A guest or a token with a staff role is not a customer.
 - A server may send events with the integration key in the header X-CFI-Key
   instead (WRITE_KEY, from Secret Manager). The key opens POST /events and
   nothing else.
@@ -70,9 +71,9 @@ class Rule:
 
     role is the lowest role that may, or None for anyone, signed in or not;
     key says whether the integration key is enough instead; customer whether
-    a signed-in customer may too, about themselves (the JSON body's
-    customer_id is their user id); signed_in whether any valid token will
-    do, a customer's included (T602).
+    a signed-in customer may too, about themselves (the path's customer_id,
+    or else the JSON body's, is their user id); signed_in whether any valid
+    token will do, a customer's included (T602).
     """
 
     role: str | None = None
@@ -121,6 +122,10 @@ ACCESS: dict[tuple[str, str], Rule] = {
     ("catalog.Catalog", "GET"): Rule("viewer", signed_in=True),
     # The ordering app's orders (T603): a customer for themselves, or an admin.
     ("orders.Orders", "POST"): Rule("admin", customer=True),
+    # A customer's delivery address (T614): theirs alone, or an admin's.
+    ("profiles.Address", "GET"): Rule("admin", customer=True),
+    ("profiles.Address", "PUT"): Rule("admin", customer=True),
+    ("profiles.Address", "DELETE"): Rule("admin", customer=True),
     ("models.Promote", "POST"): Rule("admin"),
 }
 
@@ -218,13 +223,20 @@ def require_access(
         elif rank(role_of(claims)) >= RANKS[rule.role] or rule.signed_in:
             return
         elif rule.customer and is_customer(claims):
-            body = request.get_json(silent=True)
-            if not isinstance(body, Mapping) or body.get("customer_id") != claims.get(
-                "uid", claims.get("sub")
-            ):
+            if claimed_customer() != claims.get("uid", claims.get("sub")):
                 abort(403, message="A customer may act for themselves only.")
         else:
             abort(403, message=f"This request needs the {rule.role} role or higher.")
+
+
+def claimed_customer() -> object:
+    """The customer a request is about: the path's customer_id, or else the
+    JSON body's; None when it names none."""
+    args = request.view_args or {}
+    if "customer_id" in args:
+        return args["customer_id"]
+    body = request.get_json(silent=True)
+    return body.get("customer_id") if isinstance(body, Mapping) else None
 
 
 GUEST = "viewer"

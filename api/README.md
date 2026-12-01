@@ -151,6 +151,14 @@ Run it locally with the reference model, from the repo root:
   per checkout, so sending it again answers with the receipt (200) and
   charges once. Apps cannot read `receipts/` in Firestore.
 
+- Delivery address (T614): `GET`, `PUT` and `DELETE
+  /api/v1/profiles/{customer_id}/address`. A customer keeps one address
+  (up to 300 characters) and an optional note for the courier (up to 200),
+  for themselves only; admins may read it too. It is kept in
+  `profiles/{customer_id}` for delivery alone (the PDPA's contract basis):
+  not exported to BigQuery, not scored, not on the dashboard, and apps
+  cannot read `profiles/` in Firestore. `DELETE` removes it.
+
 - Uplift (T507): `GET /api/v1/experiments/{rule_id}` (every staff role)
   gives a rule's uplift, treatment against holdout, on `reorder_14d` and
   `churn_30d`, for its dry-run decisions and, once it acts, its sent ones.
@@ -328,15 +336,16 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | `POST /score` | analysts and admins |
 | `POST /events` | admins; a customer, about themselves (T601); servers with the integration key |
 | `POST /orders` | a customer, for themselves (T603); admins |
+| `GET`, `PUT`, `DELETE /profiles/{customer_id}/address` | a customer, their own (T614); admins |
 | `POST /models/{version}/promote` | admins |
 | anything the table does not list | admins |
 
 Staff send a Firebase ID token as `Authorization: Bearer <token>`. Its
 `role` claim ranks viewer < analyst < admin, and a role may do what the
 roles below it may. A customer of the ordering app sends their own token,
-from signing in with Google: it opens `POST /events` and `POST /orders`
-where the body's `customer_id` is their Firebase user id, and `GET
-/catalog`, and nothing else. A token with no
+from signing in with Google: it opens `POST /events`, `POST /orders` and
+their delivery address where the path's `customer_id`, or else the body's,
+is their Firebase user id, and `GET /catalog`, and nothing else. A token with no
 role is a customer's; a guest's is not. A server sends the key in
 `X-CFI-Key` instead.
 No valid token (or key, where one is enough) gets 401 `unauthorized`; a

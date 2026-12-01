@@ -58,6 +58,8 @@ READERS: dict[str, frozenset[str]] = {
     "restaurants": frozenset(),
     # Receipts (T603): only the API, until order history (T607) decides more.
     "receipts": frozenset(),
+    # Delivery addresses (T614): only the API, for the customer themselves.
+    "profiles": frozenset(),
 }
 
 # Each kind of caller, by the claims its token adds; None is no sign-in.

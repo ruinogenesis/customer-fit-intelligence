@@ -252,6 +252,21 @@ the menu leaves the receipt as it was.
 | `placed_at` | timestamp |  | When it was paid for |
 | `promised_eta` | timestamp |  | When it was promised to arrive |
 
+## `profiles/{customer_id}`
+
+One per customer of the ordering app who saved a delivery address, written by the API, for that customer (PUT /profiles/{customer_id}/address, T614): where a customer of the ordering app wants
+orders delivered (T614).
+
+Kept for delivery alone, on the contract basis of the PDPA: it is not
+exported, scored or shown to staff screens, and apps cannot read it.
+
+| Field | Type | Values | Meaning |
+| --- | --- | --- | --- |
+| `customer_id` | id |  | Whose: their Firebase user id |
+| `address` | string |  | Where to deliver, as the customer wrote it |
+| `courier_note` | string |  | For the courier, such as where to leave it; may be empty |
+| `updated_at` | timestamp |  | When the customer last changed it |
+
 ## `outbox/{event_id}`
 
 One per event or rule decision whose changes Pub/Sub does not have yet, written by the API and the rules service: changes on their way to BigQuery (T306, T507).

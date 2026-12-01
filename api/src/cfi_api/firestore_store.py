@@ -336,6 +336,16 @@ class FirestoreStore(FirestoreReader):
         except AlreadyExists as err:
             raise ReceiptExists(document["order_id"]) from err
 
+    def find_profile(self, customer_id: str) -> dict[str, Any] | None:
+        return self._get(f"profiles/{customer_id}")
+
+    def put_profile(self, document: dict[str, Any]) -> None:
+        check("profiles", document)
+        self._client.document(f"profiles/{document['customer_id']}").set(document)
+
+    def delete_profile(self, customer_id: str) -> None:
+        self._client.document(f"profiles/{customer_id}").delete()
+
     def add_rule(self, document: dict[str, Any]) -> None:
         check("rules", document)
         try:
