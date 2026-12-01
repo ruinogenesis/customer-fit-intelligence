@@ -19,8 +19,7 @@ only. Then a home screen. Restaurants come with T602.
 4. From `app/`: `flutterfire configure --project cfi-dev-th26`. It registers
    the apps and writes `lib/firebase_options.dart`, the platform files and
    `firebase.json`. They hold the Web API key, so they stay out of git
-   (the repo's `.gitignore`): each machine makes its own. Android's Google
-   sign-in also needs the machine's debug SHA-1 in the Firebase Android app.
+   (the repo's `.gitignore`): each machine makes its own.
 5. iOS: FlutterFire's iOS step needs Ruby's `xcodeproj`. With Homebrew's
    Ruby, which CocoaPods brings, and no `sudo`:
    `export PATH="/opt/homebrew/opt/ruby/bin:$PATH" && gem install xcodeproj`,
@@ -28,12 +27,22 @@ only. Then a home screen. Restaurants come with T602.
    carries dev's reversed iOS client id as a URL scheme, so Google sign-in
    can return to the app; for another Firebase project, put that project's
    `REVERSED_CLIENT_ID` (from its `GoogleService-Info.plist`) there instead.
+6. Android: Android Studio with its SDK Command-line Tools, and an emulator
+   whose system image has Google Play (Google sign-in needs Play services).
+   Google sign-in also needs each machine's debug key in the Firebase
+   Android app. The first `flutter run` on Android makes the key; then get
+   its fingerprints with
+   `"/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool" -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep SHA`
+   and add both: `firebase apps:android:sha:create APP_ID FINGERPRINT
+   --project cfi-dev-th26` (APP_ID from `firebase apps:list --project
+   cfi-dev-th26`). Fingerprints aren't secret.
 
 ## Run and test
 
     flutter run -d chrome --web-port 5050
     xcrun simctl boot "iPhone 18 Pro" && open -a DeviceHub   # then:
     flutter run -d "iPhone 18 Pro"
+    flutter run -d emulator-5554                              # Android
     flutter analyze
     flutter test
 

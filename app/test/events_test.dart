@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -70,6 +71,21 @@ void main() {
       throwsStateError,
     );
     expect(calls, 0);
+  });
+
+  test('a send that never answers fails, so it can be tried again', () async {
+    final never = Completer<http.Response>();
+    final client = MockClient((request) => never.future);
+    final events = ApiEvents(
+      FakeAccounts(signedIn: true),
+      client: client,
+      base: 'https://api.example',
+      timeout: const Duration(milliseconds: 10),
+    );
+    await expectLater(
+      events.consentChanged(marketing: true, source: 'sign_up'),
+      throwsA(isA<TimeoutException>()),
+    );
   });
 
   test('every event id is a new version 4 UUID', () {
