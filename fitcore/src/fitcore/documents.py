@@ -652,10 +652,12 @@ class ProfileDocument(StrictSchema):
 
 class DeliveryDocument(StrictSchema):
     """deliveries/{order_id}: where an order went, copied from the profile
-    when it was paid for (T603).
+    when it was paid for (T603), and its sandbox courier's run (T604).
 
     Its own document, so Firestore's TTL policy deletes it 30 days on and
     the receipt stays; a later change to the profile leaves it as it was.
+    Until the courier arrives, due_at says when it will; then due_at is null
+    and delivered_at says when it did.
     """
 
     order_id = _id("The order: its receipts/{order_id}")
@@ -673,6 +675,18 @@ class DeliveryDocument(StrictSchema):
     expires_at = _time(
         "When Firestore's TTL policy deletes it: 30 days after the order was paid for"
     )
+    courier_id = _id("The sandbox courier taking it")
+    due_at = _time(
+        "When the courier will arrive; null once delivered. The courier job "
+        "delivers what is due",
+        allow_none=True,
+    )
+    delivered_at = _time("When it was delivered; null until then", allow_none=True)
+
+    @validates_schema
+    def due_or_delivered(self, data: dict[str, Any], **kwargs: Any) -> None:
+        if (data["due_at"] is None) == (data["delivered_at"] is None):
+            raise ValidationError("One of due_at and delivered_at, never both.")
 
 
 class ModelDocument(StrictSchema):

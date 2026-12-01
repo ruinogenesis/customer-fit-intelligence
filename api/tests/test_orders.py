@@ -17,6 +17,7 @@ from test_access import PROJECT, bearer, customer, guest
 
 from cfi_api import create_app, pricing
 from cfi_api.access import ACCESS, EMULATOR
+from cfi_api.deliveries import plan
 from cfi_api.orders import DELIVERY_RETENTION, order_placed
 from cfi_api.payments import DECLINED_CARD, SANDBOX_CARD, Charge, SandboxPayments
 from cfi_api.runtime import load_model
@@ -209,12 +210,17 @@ def test_an_order_keeps_a_copy_of_its_address_for_30_days(
     assert answer.status_code == 201
     placed_at = datetime.fromisoformat(answer.get_json()["placed_at"])
     delivery = memory(app).documents["deliveries/ord-1"]
+    courier_id, due_at = plan("ord-1", placed_at, timedelta(minutes=30))
     assert delivery == {
         "order_id": "ord-1",
         "customer_id": "cust-1",
         "address": "99/1 Soi Sukhumvit 31, Bangkok 10110",
         "courier_note": "Leave it at the guard house",
         "expires_at": placed_at + DELIVERY_RETENTION,
+        # The sandbox courier's run (T604), planned on the restaurant's time.
+        "courier_id": courier_id,
+        "due_at": due_at,
+        "delivered_at": None,
     }
     assert DELIVERY_RETENTION == timedelta(days=30)
     # The receipt keeps no address; a later change to the profile leaves the
@@ -240,7 +246,7 @@ def test_an_order_needs_a_delivery_address_and_charges_nothing_without_one(
     assert "deliveries/ord-1" not in memory(app).documents
 
 
-def test_the_ttl_policy_is_on_a_deliverys_expiry_and_nothing_is_indexed(
+def test_the_ttl_policy_is_on_a_deliverys_expiry_and_two_fields_are_indexed(
     app: Flask, client: FlaskClient
 ) -> None:
     assert client.post(ORDERS, json=ORDER).status_code == 201
@@ -250,9 +256,12 @@ def test_the_ttl_policy_is_on_a_deliverys_expiry_and_nothing_is_indexed(
         for override in json.loads(INDEXES.read_text())["fieldOverrides"]
         if override["collectionGroup"] == "deliveries"
     ]
-    # Every field a delivery holds has a decision, and none is indexed.
+    # Every field a delivery holds has a decision. Only what the reads need
+    # is indexed (T604): a customer's deliveries, and the courier's due ones.
     assert sorted(o["fieldPath"] for o in overrides) == sorted(fields)
-    assert all(override["indexes"] == [] for override in overrides)
+    indexed = {o["fieldPath"]: o["indexes"] for o in overrides if o["indexes"]}
+    ascending = [{"order": "ASCENDING", "queryScope": "COLLECTION"}]
+    assert indexed == {"customer_id": ascending, "due_at": ascending}
     assert [o["fieldPath"] for o in overrides if o.get("ttl")] == ["expires_at"]
 
 

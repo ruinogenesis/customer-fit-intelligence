@@ -323,13 +323,14 @@ jobs:
       - name: Deploy the same image as the rules service
         # cfi-rules (T501): private, so Cloud Run lets in only the push
         # subscription's and the daily sweep's (T505) accounts, granted once
-        # by hand (api/README.md).
+        # by hand (api/README.md). It reads the live model from the registry
+        # to score what the sandbox courier delivers (T604).
         run: >-
           gcloud run deploy cfi-rules --image "$IMAGE" --quiet
           --project "$PROJECT" --region "$REGION"
           --service-account cfi-rules@cfi-dev-th26.iam.gserviceaccount.com
           --min-instances 0 --max-instances 2 --cpu 1 --memory 512Mi
-          --set-env-vars "CFI_STORE=firestore,CFI_PROJECT=$PROJECT,CFI_TOPIC=raw-changes,CFI_HISTORY=bigquery,APP_MODULE=cfi_api.rules_service:create_rules_app()"
+          --set-env-vars "CFI_STORE=firestore,CFI_PROJECT=$PROJECT,CFI_TOPIC=raw-changes,CFI_HISTORY=bigquery,CFI_REGISTRY=gcs,APP_MODULE=cfi_api.rules_service:create_rules_app()"
 
       - name: Set up Node (for the Firebase CLI)
         uses: actions/setup-node@v6

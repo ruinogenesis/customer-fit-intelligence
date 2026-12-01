@@ -270,10 +270,12 @@ exported, scored or shown to staff screens, and apps cannot read it.
 ## `deliveries/{order_id}`
 
 One per order paid for in the ordering app, for 30 days, written by the API, with the receipt (POST /orders, T603): where an order went, copied from the profile
-when it was paid for (T603).
+when it was paid for (T603), and its sandbox courier's run (T604).
 
 Its own document, so Firestore's TTL policy deletes it 30 days on and
 the receipt stays; a later change to the profile leaves it as it was.
+Until the courier arrives, due_at says when it will; then due_at is null
+and delivered_at says when it did.
 
 | Field | Type | Values | Meaning |
 | --- | --- | --- | --- |
@@ -282,6 +284,9 @@ the receipt stays; a later change to the profile leaves it as it was.
 | `address` | string |  | Where it went, as the profile said then |
 | `courier_note` | string |  | The note for the courier then; may be empty |
 | `expires_at` | timestamp |  | When Firestore's TTL policy deletes it: 30 days after the order was paid for |
+| `courier_id` | id |  | The sandbox courier taking it |
+| `due_at` | timestamp | or null | When the courier will arrive; null once delivered. The courier job delivers what is due |
+| `delivered_at` | timestamp | or null | When it was delivered; null until then |
 
 ## `outbox/{event_id}`
 

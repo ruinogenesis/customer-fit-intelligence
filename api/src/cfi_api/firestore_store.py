@@ -344,6 +344,35 @@ class FirestoreStore(FirestoreReader):
         except AlreadyExists as err:
             raise ReceiptExists(order_id) from err
 
+    def find_delivery(self, order_id: str) -> dict[str, Any] | None:
+        return self._get(f"deliveries/{order_id}")
+
+    def customer_deliveries(self, customer_id: str) -> list[dict[str, Any]]:
+        query = self._client.collection("deliveries").where(
+            filter=FieldFilter("customer_id", "==", customer_id)
+        )
+        found = (snapshot.to_dict() for snapshot in query.stream())
+        return [document for document in found if document]
+
+    def due_deliveries(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        # A delivered one's due_at is null, which no time range matches.
+        query = (
+            self._client.collection("deliveries")
+            .where(filter=FieldFilter("due_at", "<=", now))
+            .order_by("due_at")
+            .limit(limit)
+        )
+        found = (snapshot.to_dict() for snapshot in query.stream())
+        return [document for document in found if document]
+
+    def deliver(self, order_id: str, at: datetime) -> None:
+        found = self._get(f"deliveries/{order_id}")
+        if found is None:
+            return
+        delivered = {**found, "due_at": None, "delivered_at": at}
+        check("deliveries", delivered)
+        self._client.document(f"deliveries/{order_id}").set(delivered)
+
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         return self._get(f"profiles/{customer_id}")
 

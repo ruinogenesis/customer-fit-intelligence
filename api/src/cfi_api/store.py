@@ -340,6 +340,26 @@ class Store(Reader, Browser, Protocol):
         has a receipt already: a receipt is never written over (T603)."""
         ...
 
+    def find_delivery(self, order_id: str) -> dict[str, Any] | None:
+        """deliveries/{order_id}, or None: never written, or over 30 days
+        old (T604)."""
+        ...
+
+    def customer_deliveries(self, customer_id: str) -> list[dict[str, Any]]:
+        """The customer's deliveries/, delivered or not: at most 30 days'
+        (T604)."""
+        ...
+
+    def due_deliveries(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        """Up to limit deliveries not yet delivered whose due_at is now or
+        earlier, the longest due first (T604)."""
+        ...
+
+    def deliver(self, order_id: str, at: datetime) -> None:
+        """Mark deliveries/{order_id} delivered at at: due_at null,
+        delivered_at at. Nothing if it is gone (T604)."""
+        ...
+
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         """profiles/{customer_id}, or None (T614)."""
         ...
@@ -768,6 +788,42 @@ class MemoryStore:
                 raise ReceiptExists(order_id)
             self.documents[path] = _as_firestore(document)
             self.documents[f"deliveries/{order_id}"] = _as_firestore(delivery)
+
+    def find_delivery(self, order_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return copy.deepcopy(self.documents.get(f"deliveries/{order_id}"))
+
+    def customer_deliveries(self, customer_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                copy.deepcopy(document)
+                for path, document in self.documents.items()
+                if path.startswith("deliveries/")
+                and document["customer_id"] == customer_id
+            ]
+
+    def due_deliveries(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        with self._lock:
+            due = [
+                copy.deepcopy(document)
+                for path, document in self.documents.items()
+                # As Firestore's query: no due_at (written before T604) or a
+                # null one (delivered) matches no time.
+                if path.startswith("deliveries/")
+                and document.get("due_at") is not None
+                and document["due_at"] <= now
+            ]
+        return sorted(due, key=lambda document: document["due_at"])[:limit]
+
+    def deliver(self, order_id: str, at: datetime) -> None:
+        path = f"deliveries/{order_id}"
+        with self._lock:
+            found = self.documents.get(path)
+            if found is None:
+                return
+            delivered = {**found, "due_at": None, "delivered_at": at}
+            check("deliveries", delivered)
+            self.documents[path] = _as_firestore(delivered)
 
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         with self._lock:

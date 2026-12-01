@@ -11,8 +11,9 @@ that takes calls without Google credentials (T205). So with AUTH set to
   allows it (the Anonymous provider in Firebase Auth), and ranks as a
   viewer: it reads what every role reads, and nothing more.
 - A customer of the ordering app (T601) signs in with Google and sends
-  their own Firebase ID token: it opens POST /events, POST /orders (T603)
-  and their delivery address (/profiles/{customer_id}/address, T614) for
+  their own Firebase ID token: it opens POST /events, POST /orders (T603),
+  their delivery address (/profiles/{customer_id}/address, T614) and their
+  orders' tracking (/profiles/{customer_id}/deliveries, T604) for
   themselves only, where the path's customer_id, or else the body's, is
   their Firebase user id; and GET /catalog, which anyone signed in may read
   (T602). A guest or a token with a staff role is not a customer.
@@ -126,6 +127,9 @@ ACCESS: dict[tuple[str, str], Rule] = {
     ("profiles.Address", "GET"): Rule("admin", customer=True),
     ("profiles.Address", "PUT"): Rule("admin", customer=True),
     ("profiles.Address", "DELETE"): Rule("admin", customer=True),
+    # Following their orders (T604): a customer's own, or an admin.
+    ("deliveries.Deliveries", "GET"): Rule("admin", customer=True),
+    ("deliveries.Delivery", "GET"): Rule("admin", customer=True),
     ("models.Promote", "POST"): Rule("admin"),
 }
 

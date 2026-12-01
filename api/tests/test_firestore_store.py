@@ -709,6 +709,9 @@ def test_a_restaurant_is_found_and_a_receipt_is_kept_once_in_firestore() -> None
         "address": "1 Silom Road, Bangkok 10500",
         "courier_note": "",
         "expires_at": T0 + timedelta(days=30),
+        "courier_id": "courier-sandbox-01",
+        "due_at": T0 + timedelta(minutes=30),
+        "delivered_at": None,
     }
     client = firestore.Client(project="demo-cfi")
     assert store.find_receipt(order_id) is None
@@ -753,3 +756,45 @@ def test_a_delivery_address_is_saved_replaced_and_deleted_in_firestore() -> None
     store.delete_profile(customer_id)
     assert store.find_profile(customer_id) is None
     store.delete_profile(customer_id)
+
+
+@needs_emulator
+def test_the_courier_finds_whats_due_and_a_customer_their_deliveries() -> None:
+    # T604: due_at <= now, oldest first; delivered ones drop out; a customer's
+    # own, delivered or not.
+    from cfi_api.firestore_store import FirestoreStore
+
+    store = FirestoreStore(firestore.Client(project="demo-cfi"))
+    customer_id = f"cust-{uuid.uuid4().hex[:8]}"
+    # Far in the past, so no other test's deliveries come before these.
+    long_ago = datetime(2001, 1, 1, tzinfo=UTC)
+
+    def delivery(order_id: str, minutes: int) -> dict[str, Any]:
+        return {
+            "order_id": order_id,
+            "customer_id": customer_id,
+            "address": "1 Silom Road, Bangkok 10500",
+            "courier_note": "",
+            "expires_at": long_ago + timedelta(days=30),
+            "courier_id": "courier-sandbox-01",
+            "due_at": long_ago + timedelta(minutes=minutes),
+            "delivered_at": None,
+        }
+
+    client = firestore.Client(project="demo-cfi")
+    first, later = f"{customer_id}-a", f"{customer_id}-b"
+    for order_id, minutes in [(later, 40), (first, 20)]:
+        client.document(f"deliveries/{order_id}").set(delivery(order_id, minutes))
+    now = long_ago + timedelta(minutes=30)
+    due = [each["order_id"] for each in store.due_deliveries(now, 10)]
+    assert due[:1] == [first] and later not in due
+    store.deliver(first, long_ago + timedelta(minutes=20))
+    assert first not in [each["order_id"] for each in store.due_deliveries(now, 10)]
+    delivered = store.find_delivery(first)
+    assert delivered is not None
+    assert delivered["due_at"] is None
+    assert delivered["delivered_at"] == long_ago + timedelta(minutes=20)
+    mine = {each["order_id"] for each in store.customer_deliveries(customer_id)}
+    assert mine == {first, later}
+    store.deliver(f"{customer_id}-gone", now)
+    assert store.find_delivery(f"{customer_id}-gone") is None
