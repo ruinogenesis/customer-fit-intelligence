@@ -6,6 +6,7 @@ import 'src/accounts.dart';
 import 'src/addresses.dart';
 import 'src/app.dart';
 import 'src/catalog.dart';
+import 'src/deliveries.dart';
 import 'src/events.dart';
 import 'src/orders.dart';
 
@@ -24,6 +25,7 @@ Future<void> main() async {
       catalog: ApiCatalog(accounts),
       addresses: ApiAddresses(accounts),
       orders: ApiOrders(accounts),
+      deliveries: ApiDeliveries(accounts),
     ),
   );
 }

@@ -4,13 +4,16 @@ import 'accounts.dart';
 import 'addresses.dart';
 import 'catalog.dart';
 import 'checkout.dart';
+import 'deliveries.dart';
 import 'orders.dart';
 import 'profile.dart';
+import 'tracking.dart';
 
 /// Home (T602): restaurants by name, and a search over every dish. A dish
 /// is two taps away either way: a restaurant, then the dish; or the search
-/// field, then a dish it found. The profile is in the top bar (T614), and
-/// the cart at the bottom once it holds something (T603).
+/// field, then a dish it found. The profile is in the top bar (T614), the
+/// cart at the bottom once it holds something (T603), and orders on their
+/// way at the top (T604).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -18,6 +21,7 @@ class HomeScreen extends StatefulWidget {
     required this.catalog,
     required this.addresses,
     required this.orders,
+    required this.deliveries,
     required this.onSignOut,
   });
 
@@ -25,6 +29,7 @@ class HomeScreen extends StatefulWidget {
   final CatalogSource catalog;
   final Addresses addresses;
   final Orders orders;
+  final Deliveries deliveries;
   final VoidCallback onSignOut;
 
   @override
@@ -37,6 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
     catalog: widget.catalog,
     addresses: widget.addresses,
     orders: widget.orders,
+    deliveries: widget.deliveries,
   );
   late Future<Catalog> _loading = _load();
   String _query = '';
@@ -57,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _shop.cart.dispose();
+    _shop.ordersChanged.dispose();
     super.dispose();
   }
 
@@ -99,6 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       Text('Hello, $name', style: theme.textTheme.headlineSmall),
                       const SizedBox(height: 12),
+                      OnTheirWay(shop: _shop),
                       TextField(
                         onChanged: (text) => setState(() => _query = text),
                         textInputAction: TextInputAction.search,

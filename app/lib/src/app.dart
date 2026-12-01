@@ -4,14 +4,15 @@ import 'accounts.dart';
 import 'addresses.dart';
 import 'browse.dart';
 import 'catalog.dart';
+import 'deliveries.dart';
 import 'events.dart';
 import 'orders.dart';
 import 'screens.dart';
 
 /// The ordering app (T601): sign in with Google; on sign-up, the privacy
 /// notice and the marketing question; then restaurants and their menus
-/// (T602), the profile with the delivery address (T614), and the cart and
-/// checkout (T603).
+/// (T602), the profile with the delivery address (T614), the cart and
+/// checkout (T603), and following orders to the door (T604).
 class OrderingApp extends StatelessWidget {
   const OrderingApp({
     super.key,
@@ -20,6 +21,7 @@ class OrderingApp extends StatelessWidget {
     required this.catalog,
     required this.addresses,
     required this.orders,
+    required this.deliveries,
   });
 
   final Accounts accounts;
@@ -27,6 +29,7 @@ class OrderingApp extends StatelessWidget {
   final CatalogSource catalog;
   final Addresses addresses;
   final Orders orders;
+  final Deliveries deliveries;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +42,7 @@ class OrderingApp extends StatelessWidget {
         catalog: catalog,
         addresses: addresses,
         orders: orders,
+        deliveries: deliveries,
       ),
     );
   }
@@ -54,6 +58,7 @@ class Gate extends StatefulWidget {
     required this.catalog,
     required this.addresses,
     required this.orders,
+    required this.deliveries,
   });
 
   final Accounts accounts;
@@ -61,6 +66,7 @@ class Gate extends StatefulWidget {
   final CatalogSource catalog;
   final Addresses addresses;
   final Orders orders;
+  final Deliveries deliveries;
 
   @override
   State<Gate> createState() => _GateState();
@@ -126,6 +132,7 @@ class _GateState extends State<Gate> {
           catalog: widget.catalog,
           addresses: widget.addresses,
           orders: widget.orders,
+          deliveries: widget.deliveries,
           onSignOut: _signOut,
         );
       },

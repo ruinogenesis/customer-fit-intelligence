@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ordering/src/accounts.dart';
 import 'package:ordering/src/addresses.dart';
 import 'package:ordering/src/catalog.dart';
+import 'package:ordering/src/deliveries.dart';
 import 'package:ordering/src/events.dart';
 import 'package:ordering/src/orders.dart';
 
@@ -129,8 +130,14 @@ class FakeCatalog implements CatalogSource {
 final eta = DateTime.utc(2026, 12, 2, 6, 30);
 
 /// Orders without the API: priced from the sample as the API prices them,
-/// declined for the declined card, or refused or lost once when asked.
+/// declined for the declined card, or refused or lost once when asked. With
+/// a courier, each order paid for is handed to it, as the API's sandbox
+/// courier gets each one (T604): preparing, 3 minutes later than promised.
 class FakeOrders implements Orders {
+  FakeOrders({this.courier});
+
+  final FakeDeliveries? courier;
+
   /// Every order sent, kept or not.
   final attempts = <Order>[];
 
@@ -171,6 +178,16 @@ class FakeOrders implements Orders {
     ];
     final food = lines.fold(0, (sum, line) => sum + line.price * line.quantity);
     final smallOrderFee = smallOrder.feeFor(food);
+    courier?.orders.add(
+      Tracking(
+        orderId: order.orderId,
+        restaurantName: restaurant.name,
+        stage: Stage.preparing,
+        placedAt: placedAt,
+        promisedEta: eta,
+        eta: eta.add(const Duration(minutes: 3)),
+      ),
+    );
     return Receipt(
       orderId: order.orderId,
       restaurantName: restaurant.name,
@@ -222,3 +239,58 @@ class FakeAddresses implements Addresses {
     saved = null;
   }
 }
+
+/// Orders' tracking without the API: the customer's orders, delivered or
+/// not, which a test moves along; or every check failing while failing.
+class FakeDeliveries implements Deliveries {
+  FakeDeliveries([List<Tracking>? orders]) : orders = orders ?? [];
+
+  final List<Tracking> orders;
+  bool failing = false;
+  int checks = 0;
+
+  @override
+  Future<List<Tracking>> onTheirWay() async {
+    if (failing) throw Exception('offline');
+    return [
+      for (final order in orders)
+        if (!order.delivered) order,
+    ];
+  }
+
+  @override
+  Future<Tracking> track(String orderId) async {
+    checks += 1;
+    if (failing) throw Exception('offline');
+    return orders.firstWhere(
+      (order) => order.orderId == orderId,
+      orElse: () => throw OrderGone(orderId),
+    );
+  }
+
+  /// Moves an order to stage, arriving at eta.
+  void move(String orderId, Stage stage, DateTime eta) {
+    final at = orders.indexWhere((order) => order.orderId == orderId);
+    final order = orders[at];
+    orders[at] = Tracking(
+      orderId: order.orderId,
+      restaurantName: order.restaurantName,
+      stage: stage,
+      placedAt: order.placedAt,
+      promisedEta: order.promisedEta,
+      eta: eta,
+    );
+  }
+}
+
+/// An order from Krua Khun Mae at 06:00 UTC, promised for 06:30 and
+/// arriving at 06:33: preparing.
+final placedAt = DateTime.utc(2026, 12, 2, 6, 0);
+final kruaOrder = Tracking(
+  orderId: 'order-1',
+  restaurantName: 'Krua Khun Mae',
+  stage: Stage.preparing,
+  placedAt: placedAt,
+  promisedEta: placedAt.add(const Duration(minutes: 30)),
+  eta: placedAt.add(const Duration(minutes: 33)),
+);
