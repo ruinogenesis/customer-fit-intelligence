@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
+import 'addresses.dart';
 import 'browse.dart';
 import 'catalog.dart';
 import 'events.dart';
@@ -8,25 +9,32 @@ import 'screens.dart';
 
 /// The ordering app (T601): sign in with Google; on sign-up, the privacy
 /// notice and the marketing question; then restaurants and their menus
-/// (T602).
+/// (T602), and the profile with the delivery address (T614).
 class OrderingApp extends StatelessWidget {
   const OrderingApp({
     super.key,
     required this.accounts,
     required this.events,
     required this.catalog,
+    required this.addresses,
   });
 
   final Accounts accounts;
   final Events events;
   final CatalogSource catalog;
+  final Addresses addresses;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Ordering',
       theme: ThemeData(colorSchemeSeed: const Color(0xFF2A7749)),
-      home: Gate(accounts: accounts, events: events, catalog: catalog),
+      home: Gate(
+        accounts: accounts,
+        events: events,
+        catalog: catalog,
+        addresses: addresses,
+      ),
     );
   }
 }
@@ -39,11 +47,13 @@ class Gate extends StatefulWidget {
     required this.accounts,
     required this.events,
     required this.catalog,
+    required this.addresses,
   });
 
   final Accounts accounts;
   final Events events;
   final CatalogSource catalog;
+  final Addresses addresses;
 
   @override
   State<Gate> createState() => _GateState();
@@ -107,6 +117,7 @@ class _GateState extends State<Gate> {
         return HomeScreen(
           customer: customer,
           catalog: widget.catalog,
+          addresses: widget.addresses,
           onSignOut: _signOut,
         );
       },

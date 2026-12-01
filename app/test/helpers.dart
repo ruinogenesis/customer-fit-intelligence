@@ -9,12 +9,14 @@ Future<void> open(
   FakeAccounts accounts,
   FakeEvents events, [
   FakeCatalog? catalog,
+  FakeAddresses? addresses,
 ]) async {
   await tester.pumpWidget(
     OrderingApp(
       accounts: accounts,
       events: events,
       catalog: catalog ?? FakeCatalog(),
+      addresses: addresses ?? FakeAddresses(),
     ),
   );
   await tester.pumpAndSettle();

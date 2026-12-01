@@ -12,6 +12,12 @@ search over every dish, from `GET /api/v1/catalog`, read once per visit.
 A dish is two taps away: its restaurant, then the dish; or the search
 field, then a dish it found. Ordering comes with T603.
 
+The profile (T614), from the person icon on home: the customer's one
+delivery address and an optional note for the courier, saved, changed and
+deleted through `/api/v1/profiles/{customer_id}/address`. The form says in
+one line what the address is for, with the full privacy notice a tap away;
+the notice now covers the address and how long it is kept.
+
 ## Set up
 
 1. Flutter, stable: <https://docs.flutter.dev/install>. Web needs Chrome; iOS

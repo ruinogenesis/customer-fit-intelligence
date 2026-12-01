@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'firebase_options.dart';
 import 'src/accounts.dart';
+import 'src/addresses.dart';
 import 'src/app.dart';
 import 'src/catalog.dart';
 import 'src/events.dart';
@@ -20,6 +21,7 @@ Future<void> main() async {
       accounts: accounts,
       events: ApiEvents(accounts),
       catalog: ApiCatalog(accounts),
+      addresses: ApiAddresses(accounts),
     ),
   );
 }
