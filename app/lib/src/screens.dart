@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'accounts.dart';
 import 'events.dart';
 
 /// Signing in, with Google only for now (T601).
@@ -169,36 +168,6 @@ class _ConsentScreenState extends State<ConsentScreen> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Where ordering will start (T602): for now, who is signed in.
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.customer, required this.onSignOut});
-
-  final Customer customer;
-  final VoidCallback onSignOut;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final name = customer.name ?? customer.email ?? 'there';
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Order'),
-        actions: [TextButton(onPressed: onSignOut, child: const Text('Sign out'))],
-      ),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Hello, $name', style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            const Text('Restaurants are coming soon.'),
-          ],
         ),
       ),
     );

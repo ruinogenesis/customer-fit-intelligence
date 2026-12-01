@@ -7,7 +7,10 @@ So far (T601): customers sign in with Google through Firebase Auth. A new
 account sees the privacy notice and is asked about offers once; the answer
 goes to the API as a `consent_changed` event (source `sign_up`), sent with the
 customer's own ID token, which the API accepts for events about that customer
-only. Then a home screen. Restaurants come with T602.
+only. Then home (T602): the restaurants by name, each one's menu, and a
+search over every dish, from `GET /api/v1/catalog`, read once per visit.
+A dish is two taps away: its restaurant, then the dish; or the search
+field, then a dish it found. Ordering comes with T603.
 
 ## Set up
 

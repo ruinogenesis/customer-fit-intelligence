@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ordering/src/accounts.dart';
+import 'package:ordering/src/catalog.dart';
 import 'package:ordering/src/events.dart';
 
 const ann = Customer(id: 'cust-1', name: 'Ann', email: 'ann@example.com');
@@ -52,5 +53,69 @@ class FakeEvents implements Events {
       throw Exception('offline');
     }
     answers.add((marketing, source));
+  }
+}
+
+const padThai = Dish(
+  id: 'rest-00-01',
+  name: 'Pad thai with shrimp',
+  description: 'Rice noodles with egg, tofu and peanuts',
+  price: 8000,
+);
+const greenCurry = Dish(
+  id: 'rest-00-06',
+  name: 'Green curry with chicken',
+  description: 'Coconut green curry with Thai eggplant and basil',
+  price: 9500,
+);
+const somTam = Dish(
+  id: 'rest-01-01',
+  name: 'Som tam Thai',
+  description: 'Green papaya salad with peanuts, dried shrimp and lime',
+  price: 6000,
+);
+const gaiYang = Dish(
+  id: 'rest-01-04',
+  name: 'Gai yang',
+  description: 'Half a grilled marinated chicken',
+  price: 14050,
+);
+const kruaKhunMae = Restaurant(
+  id: 'rest-00',
+  name: 'Krua Khun Mae',
+  cuisine: 'Thai street food',
+  deliveryFee: 1500,
+  deliveryMinutes: 30,
+  dishes: [padThai, greenCurry],
+);
+const somTamNua = Restaurant(
+  id: 'rest-01',
+  name: 'Som Tam Nua',
+  cuisine: 'Isan',
+  deliveryFee: 0,
+  deliveryMinutes: 25,
+  dishes: [somTam, gaiYang],
+);
+
+/// Two restaurants, by name, as GET /catalog lists them.
+const sample = [kruaKhunMae, somTamNua];
+
+/// The catalog without the API: it loads at once, or fails as many times as
+/// asked first.
+class FakeCatalog implements CatalogSource {
+  FakeCatalog({this.restaurants = sample, this.failures = 0});
+
+  final List<Restaurant> restaurants;
+  int failures;
+  int loads = 0;
+
+  @override
+  Future<List<Restaurant>> load() async {
+    loads += 1;
+    if (failures > 0) {
+      failures -= 1;
+      throw Exception('offline');
+    }
+    return restaurants;
   }
 }

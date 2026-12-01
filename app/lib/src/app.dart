@@ -1,23 +1,32 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
+import 'browse.dart';
+import 'catalog.dart';
 import 'events.dart';
 import 'screens.dart';
 
 /// The ordering app (T601): sign in with Google; on sign-up, the privacy
-/// notice and the marketing question; then the home screen.
+/// notice and the marketing question; then restaurants and their menus
+/// (T602).
 class OrderingApp extends StatelessWidget {
-  const OrderingApp({super.key, required this.accounts, required this.events});
+  const OrderingApp({
+    super.key,
+    required this.accounts,
+    required this.events,
+    required this.catalog,
+  });
 
   final Accounts accounts;
   final Events events;
+  final CatalogSource catalog;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Ordering',
       theme: ThemeData(colorSchemeSeed: const Color(0xFF2A7749)),
-      home: Gate(accounts: accounts, events: events),
+      home: Gate(accounts: accounts, events: events, catalog: catalog),
     );
   }
 }
@@ -25,10 +34,16 @@ class OrderingApp extends StatelessWidget {
 /// Shows the screen for where the customer is: signed out, just signed up,
 /// or in.
 class Gate extends StatefulWidget {
-  const Gate({super.key, required this.accounts, required this.events});
+  const Gate({
+    super.key,
+    required this.accounts,
+    required this.events,
+    required this.catalog,
+  });
 
   final Accounts accounts;
   final Events events;
+  final CatalogSource catalog;
 
   @override
   State<Gate> createState() => _GateState();
@@ -89,7 +104,11 @@ class _GateState extends State<Gate> {
             onAnswered: () => setState(() => _askConsent = false),
           );
         }
-        return HomeScreen(customer: customer, onSignOut: _signOut);
+        return HomeScreen(
+          customer: customer,
+          catalog: widget.catalog,
+          onSignOut: _signOut,
+        );
       },
     );
   }
