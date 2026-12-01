@@ -60,8 +60,9 @@ service cloud.firestore {
     // Everything else stays locked. Staff read the rules and the models
     // through the API (GET /rules, T406; GET /models, T310), and the ordering
     // app reads the restaurants the same way (GET /catalog, T602); receipts
-    // (T603) are the API's alone until order history (T607), and a customer
-    // reads their delivery address through it (T614); for actions,
+    // (T603) and each order's copy of its address are the API's alone until
+    // order history (T607), and a customer reads their delivery address
+    // through it (T614); for actions,
     // the task that first writes them decides who may read them, and the
     // ordering app (T601) decides who reads in-app messages
     // (customers/{id}/inbox, T504).

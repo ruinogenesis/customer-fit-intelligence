@@ -10,7 +10,19 @@ customer's own ID token, which the API accepts for events about that customer
 only. Then home (T602): the restaurants by name, each one's menu, and a
 search over every dish, from `GET /api/v1/catalog`, read once per visit.
 A dish is two taps away: its restaurant, then the dish; or the search
-field, then a dish it found. Ordering comes with T603.
+field, then a dish it found.
+
+Ordering (T603): a dish's sheet adds it to the cart, which holds one
+restaurant's dishes at a time (another restaurant's dish asks before
+starting a new cart). The cart shows every fee before Pay: the food, the
+restaurant's delivery fee, and the small-order fee under ฿100 of food, with
+what to add to skip it; `GET /api/v1/catalog` says what that fee is, and
+`POST /api/v1/orders` charges the same. It delivers to the profile's
+address, so checkout asks for one first. Payment is the sandbox's: a test
+card that pays and one that is declined, and no money is taken. A paid
+order shows its receipt and when it should arrive. The cart's order id stays
+the same until the cart changes, so paying again after no answer is charged
+once.
 
 The profile (T614), from the person icon on home: the customer's one
 delivery address and an optional note for the courier, saved, changed and

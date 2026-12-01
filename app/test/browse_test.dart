@@ -25,7 +25,7 @@ void main() {
     await tapText(tester, 'Pad thai with shrimp'); // tap 2
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.text('Krua Khun Mae, ฿80'), findsOneWidget);
-    expect(find.text('Ordering comes soon.'), findsOneWidget);
+    expect(find.text('Add to cart'), findsOneWidget);
   });
 
   testWidgets('a dish sheet spans a phone screen', (tester) async {

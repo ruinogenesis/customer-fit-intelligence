@@ -329,12 +329,20 @@ class FirestoreStore(FirestoreReader):
     def find_receipt(self, order_id: str) -> dict[str, Any] | None:
         return self._get(f"receipts/{order_id}")
 
-    def add_receipt(self, document: dict[str, Any]) -> None:
+    def add_receipt(self, document: dict[str, Any], delivery: dict[str, Any]) -> None:
         check("receipts", document)
+        check("deliveries", delivery)
+        order_id = document["order_id"]
+        if delivery["order_id"] != order_id:
+            raise ValueError("A delivery goes with its own order's receipt.")
+        # One batch: both are written, or neither when the receipt is there.
+        batch = self._client.batch()
+        batch.create(self._client.document(f"receipts/{order_id}"), document)
+        batch.set(self._client.document(f"deliveries/{order_id}"), delivery)
         try:
-            self._client.document(f"receipts/{document['order_id']}").create(document)
+            batch.commit()
         except AlreadyExists as err:
-            raise ReceiptExists(document["order_id"]) from err
+            raise ReceiptExists(order_id) from err
 
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         return self._get(f"profiles/{customer_id}")

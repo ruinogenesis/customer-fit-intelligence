@@ -267,6 +267,22 @@ exported, scored or shown to staff screens, and apps cannot read it.
 | `courier_note` | string |  | For the courier, such as where to leave it; may be empty |
 | `updated_at` | timestamp |  | When the customer last changed it |
 
+## `deliveries/{order_id}`
+
+One per order paid for in the ordering app, for 30 days, written by the API, with the receipt (POST /orders, T603): where an order went, copied from the profile
+when it was paid for (T603).
+
+Its own document, so Firestore's TTL policy deletes it 30 days on and
+the receipt stays; a later change to the profile leaves it as it was.
+
+| Field | Type | Values | Meaning |
+| --- | --- | --- | --- |
+| `order_id` | id |  | The order: its receipts/{order_id} |
+| `customer_id` | id |  | Whose order |
+| `address` | string |  | Where it went, as the profile said then |
+| `courier_note` | string |  | The note for the courier then; may be empty |
+| `expires_at` | timestamp |  | When Firestore's TTL policy deletes it: 30 days after the order was paid for |
+
 ## `outbox/{event_id}`
 
 One per event or rule decision whose changes Pub/Sub does not have yet, written by the API and the rules service: changes on their way to BigQuery (T306, T507).

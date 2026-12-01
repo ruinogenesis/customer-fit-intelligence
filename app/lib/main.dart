@@ -7,6 +7,7 @@ import 'src/addresses.dart';
 import 'src/app.dart';
 import 'src/catalog.dart';
 import 'src/events.dart';
+import 'src/orders.dart';
 
 /// The customer ordering app (T601). lib/firebase_options.dart is made on
 /// each machine by flutterfire configure and kept out of git: it holds the
@@ -22,6 +23,7 @@ Future<void> main() async {
       events: ApiEvents(accounts),
       catalog: ApiCatalog(accounts),
       addresses: ApiAddresses(accounts),
+      orders: ApiOrders(accounts),
     ),
   );
 }

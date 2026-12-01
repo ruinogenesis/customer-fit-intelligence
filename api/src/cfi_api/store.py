@@ -334,9 +334,10 @@ class Store(Reader, Browser, Protocol):
         """receipts/{order_id}, or None (T603)."""
         ...
 
-    def add_receipt(self, document: dict[str, Any]) -> None:
-        """Write receipts/{order_id}, checked first. Raises ReceiptExists if
-        the order has one already: a receipt is never written over (T603)."""
+    def add_receipt(self, document: dict[str, Any], delivery: dict[str, Any]) -> None:
+        """Write receipts/{order_id} and deliveries/{order_id} together, both
+        checked first. Raises ReceiptExists, writing neither, if the order
+        has a receipt already: a receipt is never written over (T603)."""
         ...
 
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
@@ -755,13 +756,18 @@ class MemoryStore:
         with self._lock:
             return copy.deepcopy(self.documents.get(f"receipts/{order_id}"))
 
-    def add_receipt(self, document: dict[str, Any]) -> None:
+    def add_receipt(self, document: dict[str, Any], delivery: dict[str, Any]) -> None:
         check("receipts", document)
-        path = f"receipts/{document['order_id']}"
+        check("deliveries", delivery)
+        order_id = document["order_id"]
+        if delivery["order_id"] != order_id:
+            raise ValueError("A delivery goes with its own order's receipt.")
+        path = f"receipts/{order_id}"
         with self._lock:
             if path in self.documents:
-                raise ReceiptExists(document["order_id"])
+                raise ReceiptExists(order_id)
             self.documents[path] = _as_firestore(document)
+            self.documents[f"deliveries/{order_id}"] = _as_firestore(delivery)
 
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         with self._lock:

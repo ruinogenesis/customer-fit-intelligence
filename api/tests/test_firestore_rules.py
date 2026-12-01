@@ -60,6 +60,8 @@ READERS: dict[str, frozenset[str]] = {
     "receipts": frozenset(),
     # Delivery addresses (T614): only the API, for the customer themselves.
     "profiles": frozenset(),
+    # Each order's copy of its address (T603): only the API.
+    "deliveries": frozenset(),
 }
 
 # Each kind of caller, by the claims its token adds; None is no sign-in.

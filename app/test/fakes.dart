@@ -4,6 +4,7 @@ import 'package:ordering/src/accounts.dart';
 import 'package:ordering/src/addresses.dart';
 import 'package:ordering/src/catalog.dart';
 import 'package:ordering/src/events.dart';
+import 'package:ordering/src/orders.dart';
 
 const ann = Customer(id: 'cust-1', name: 'Ann', email: 'ann@example.com');
 
@@ -101,23 +102,85 @@ const somTamNua = Restaurant(
 /// Two restaurants, by name, as GET /catalog lists them.
 const sample = [kruaKhunMae, somTamNua];
 
+/// The API's small-order fee: ฿20 under ฿100 of food.
+const smallOrder = SmallOrder(fee: 2000, under: 10000);
+
 /// The catalog without the API: it loads at once, or fails as many times as
-/// asked first.
+/// asked first. Change restaurants to change what the next load says.
 class FakeCatalog implements CatalogSource {
   FakeCatalog({this.restaurants = sample, this.failures = 0});
 
-  final List<Restaurant> restaurants;
+  List<Restaurant> restaurants;
   int failures;
   int loads = 0;
 
   @override
-  Future<List<Restaurant>> load() async {
+  Future<Catalog> load() async {
     loads += 1;
     if (failures > 0) {
       failures -= 1;
       throw Exception('offline');
     }
-    return restaurants;
+    return Catalog(restaurants: restaurants, smallOrder: smallOrder);
+  }
+}
+
+/// When every fake order should arrive: shown as the phone's own time.
+final eta = DateTime.utc(2026, 12, 2, 6, 30);
+
+/// Orders without the API: priced from the sample as the API prices them,
+/// declined for the declined card, or refused or lost once when asked.
+class FakeOrders implements Orders {
+  /// Every order sent, kept or not.
+  final attempts = <Order>[];
+
+  /// The orders kept: paid for.
+  final placed = <Order>[];
+
+  /// Refuses the next order this way, once.
+  OrderRefused? refuse;
+
+  /// Loses the next order, as a dropped connection would, once.
+  bool lose = false;
+
+  @override
+  Future<Receipt> place(Order order) async {
+    attempts.add(order);
+    final refusal = refuse;
+    if (refusal != null) {
+      refuse = null;
+      throw refusal;
+    }
+    if (lose) {
+      lose = false;
+      throw TimeoutException('no answer');
+    }
+    if (order.card == declinedCard) {
+      throw const OrderRefused(402, 'The card was declined, so nothing was charged.');
+    }
+    placed.add(order);
+    final restaurant = sample.firstWhere((each) => each.id == order.restaurantId);
+    final menu = {for (final dish in restaurant.dishes) dish.id: dish};
+    final lines = [
+      for (final (dishId, quantity) in order.lines)
+        ReceiptLine(
+          name: menu[dishId]!.name,
+          price: menu[dishId]!.price,
+          quantity: quantity,
+        ),
+    ];
+    final food = lines.fold(0, (sum, line) => sum + line.price * line.quantity);
+    final smallOrderFee = smallOrder.feeFor(food);
+    return Receipt(
+      orderId: order.orderId,
+      restaurantName: restaurant.name,
+      lines: lines,
+      food: food,
+      deliveryFee: restaurant.deliveryFee,
+      smallOrderFee: smallOrderFee,
+      total: food + restaurant.deliveryFee + smallOrderFee,
+      promisedEta: eta,
+    );
   }
 }
 

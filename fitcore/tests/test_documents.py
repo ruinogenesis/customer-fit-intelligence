@@ -179,6 +179,13 @@ def _examples() -> dict[str, dict[str, Any]]:
             "courier_note": "",
             "updated_at": T0,
         },
+        "deliveries": {
+            "order_id": "ord_1",
+            "customer_id": "cust_1",
+            "address": "99/1 Soi Sukhumvit 31, Khlong Toei Nuea, Watthana, Bangkok 10110",
+            "courier_note": "Leave it at the guard house",
+            "expires_at": T0 + timedelta(days=30),
+        },
         "inbox": {
             "action_id": "act_1",
             "rule_id": "fad-protection",
@@ -224,7 +231,7 @@ def _examples() -> dict[str, dict[str, Any]]:
 # --- Every collection ---
 
 
-def test_there_are_fifteen_collections_with_an_example_each() -> None:
+def test_there_are_sixteen_collections_with_an_example_each() -> None:
     assert (
         set(COLLECTIONS)
         == set(_examples())
@@ -244,6 +251,7 @@ def test_there_are_fifteen_collections_with_an_example_each() -> None:
             "restaurants",
             "receipts",
             "profiles",
+            "deliveries",
         }
     )
 
@@ -524,3 +532,15 @@ def test_an_address_is_short_and_a_note_may_be_empty() -> None:
         check("profiles", {**profile, "address": "x" * 301})
     with pytest.raises(DocumentError, match="courier_note"):
         check("profiles", {**profile, "courier_note": "x" * 201})
+
+
+def test_a_delivery_copies_an_address_as_short_as_the_profile_keeps() -> None:
+    # T603
+    delivery = _examples()["deliveries"]
+    check("deliveries", {**delivery, "courier_note": ""})
+    with pytest.raises(DocumentError, match="address"):
+        check("deliveries", {**delivery, "address": ""})
+    with pytest.raises(DocumentError, match="address"):
+        check("deliveries", {**delivery, "address": "x" * 301})
+    with pytest.raises(DocumentError, match="expires_at"):
+        check("deliveries", {**delivery, "expires_at": "in a month"})

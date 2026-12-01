@@ -145,11 +145,15 @@ Run it locally with the reference model, from the repo root:
   (`cfi_api.pricing`; `GET /catalog` carries the same rule, so the app
   shows every fee before Pay). A different total gets 409 and charges
   nothing. The sandbox (`cfi_api.payments`) takes no money: `sandbox_card`
-  pays and `sandbox_declined_card` is declined (402). A paid order keeps
-  its receipt in `receipts/{order_id}` (201) and is scored through
-  `order_placed`, as `POST /events` would; the app makes `order_id` once
-  per checkout, so sending it again answers with the receipt (200) and
-  charges once. Apps cannot read `receipts/` in Firestore.
+  pays and `sandbox_declined_card` is declined (402). An order needs a
+  delivery address in the customer's profile (T614), or it gets 409 and
+  charges nothing. A paid order keeps its receipt in `receipts/{order_id}`
+  (201), and a copy of the address in `deliveries/{order_id}`, which
+  Firestore's TTL policy deletes 30 days on (`firestore.indexes.json`, as
+  for events); it is scored through `order_placed`, as `POST /events`
+  would. The app makes `order_id` once per checkout, so sending it again
+  answers with the receipt (200) and charges once. Apps cannot read
+  `receipts/` or `deliveries/` in Firestore.
 
 - Delivery address (T614): `GET`, `PUT` and `DELETE
   /api/v1/profiles/{customer_id}/address`. A customer keeps one address

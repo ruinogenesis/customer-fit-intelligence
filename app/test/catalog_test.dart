@@ -27,6 +27,7 @@ const answer = {
       ],
     },
   ],
+  'small_order': {'fee': 2000, 'under': 10000},
 };
 
 List<String> names(List<Found> found) => [for (final hit in found) hit.dish.name];
@@ -65,14 +66,24 @@ void main() {
       client: client,
       base: 'https://api.example',
     );
-    final restaurants = await catalog.load();
+    final loaded = await catalog.load();
     expect(asked.single.method, 'GET');
     expect(asked.single.url.toString(), 'https://api.example/api/v1/catalog');
     expect(asked.single.headers['Authorization'], 'Bearer token-1');
-    final restaurant = restaurants.single;
+    final restaurant = loaded.restaurants.single;
     expect(restaurant.name, 'Krua Khun Mae');
     expect(restaurant.summary, 'Thai street food, ฿15 delivery, about 30 min');
     expect(restaurant.dishes.single.price, 8000);
+    expect(loaded.smallOrder.fee, 2000);
+    expect(loaded.smallOrder.under, 10000);
+  });
+
+  test('the small-order fee comes under the line, not at it', () {
+    const rule = SmallOrder(fee: 2000, under: 10000);
+    expect(rule.feeFor(0), 2000);
+    expect(rule.feeFor(9999), 2000);
+    expect(rule.feeFor(10000), 0);
+    expect(rule.feeFor(25000), 0);
   });
 
   test('a refusal or no answer is an error', () async {
