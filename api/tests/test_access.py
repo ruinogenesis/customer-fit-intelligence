@@ -332,9 +332,7 @@ def test_a_customer_sends_events_about_themselves_only(
     someone_else = {**EVENT, "customer_id": "another-customer"}
     response = client.post(EVENTS, json=someone_else, headers=mine)
     assert response.status_code == 403
-    assert response.get_json()["message"] == (
-        "A customer may send events about themselves only."
-    )
+    assert response.get_json()["message"] == "A customer may act for themselves only."
     # Nothing else opens for them, and a body that isn't an event gets nothing.
     assert client.post(EVENTS, data="not json", headers=mine).status_code == 403
     assert client.post(SCORE, json=EVENT, headers=mine).status_code == 403

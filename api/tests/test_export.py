@@ -58,6 +58,8 @@ NOT_EXPORTED = {
     "inbox": "a copy of what was sent in the app (T504); its action is exported",
     "restaurants": "the app's catalog (T602), from the simulator's tables; "
     "orders carry the restaurant id",
+    "receipts": "what was bought and paid (T603); its order_placed is exported, "
+    "with the basket and the fees",
 }
 
 needs_emulators = pytest.mark.skipif(

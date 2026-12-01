@@ -1,5 +1,5 @@
 """The app factory: configuration, the model, the store, the publisher, the
-history and the blueprints."""
+history, the payments and the blueprints."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -16,12 +16,14 @@ from cfi_api import (
     health,
     matrix,
     models,
+    orders,
     overview,
     score,
 )
 from cfi_api.access import SECURITY_SCHEMES, require_access
 from cfi_api.cors import allow_origins
 from cfi_api.errors import CfiApi
+from cfi_api.payments import SandboxPayments
 from cfi_api.runtime import (
     load_model,
     make_history,
@@ -101,6 +103,8 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     app.extensions["cfi_history"] = make_history(
         app.config["HISTORY"], app.config["PROJECT"]
     )
+    # The sandbox takes every order's payment until there is a provider (T603).
+    app.extensions["cfi_payments"] = SandboxPayments()
     require_access(
         app, app.config["AUTH"], app.config["PROJECT"], app.config["WRITE_KEY"]
     )
@@ -119,4 +123,5 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     api.register_blueprint(automations.blp, url_prefix=API_PREFIX)
     api.register_blueprint(experiments.blp, url_prefix=API_PREFIX)
     api.register_blueprint(catalog.blp, url_prefix=API_PREFIX)
+    api.register_blueprint(orders.blp, url_prefix=API_PREFIX)
     return app

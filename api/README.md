@@ -138,6 +138,19 @@ Run it locally with the reference model, from the repo root:
       python -m cfi_api.restaurants --project cfi-dev-th26 seed
       python -m cfi_api.restaurants --project cfi-dev-th26 list
 
+- Orders (T603): `POST /api/v1/orders` takes a customer's cart (dishes and
+  quantities), a sandbox test card and the total the app showed. The API
+  prices it again from the catalog: the food, the restaurant's delivery
+  fee, and a ฿20 small-order fee when the food comes to under ฿100
+  (`cfi_api.pricing`; `GET /catalog` carries the same rule, so the app
+  shows every fee before Pay). A different total gets 409 and charges
+  nothing. The sandbox (`cfi_api.payments`) takes no money: `sandbox_card`
+  pays and `sandbox_declined_card` is declined (402). A paid order keeps
+  its receipt in `receipts/{order_id}` (201) and is scored through
+  `order_placed`, as `POST /events` would; the app makes `order_id` once
+  per checkout, so sending it again answers with the receipt (200) and
+  charges once. Apps cannot read `receipts/` in Firestore.
+
 - Uplift (T507): `GET /api/v1/experiments/{rule_id}` (every staff role)
   gives a rule's uplift, treatment against holdout, on `reorder_14d` and
   `churn_30d`, for its dry-run decisions and, once it acts, its sent ones.
@@ -314,15 +327,16 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | `GET /catalog` | anyone signed in: a customer (T602) or staff |
 | `POST /score` | analysts and admins |
 | `POST /events` | admins; a customer, about themselves (T601); servers with the integration key |
+| `POST /orders` | a customer, for themselves (T603); admins |
 | `POST /models/{version}/promote` | admins |
 | anything the table does not list | admins |
 
 Staff send a Firebase ID token as `Authorization: Bearer <token>`. Its
 `role` claim ranks viewer < analyst < admin, and a role may do what the
 roles below it may. A customer of the ordering app sends their own token,
-from signing in with Google: it opens `POST /events` for events whose
-`customer_id` is their Firebase user id, and `GET /catalog`, and nothing
-else. A token with no
+from signing in with Google: it opens `POST /events` and `POST /orders`
+where the body's `customer_id` is their Firebase user id, and `GET
+/catalog`, and nothing else. A token with no
 role is a customer's; a guest's is not. A server sends the key in
 `X-CFI-Key` instead.
 No valid token (or key, where one is enough) gets 401 `unauthorized`; a

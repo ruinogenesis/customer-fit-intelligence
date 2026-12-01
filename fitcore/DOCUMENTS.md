@@ -225,6 +225,33 @@ One per restaurant, with its menu, written by admins (python -m cfi_api.restaura
 | `dishes[].price` | integer | 0 or more | What it costs |
 | `updated_at` | timestamp |  | When it last changed |
 
+## `receipts/{order_id}`
+
+One per order paid for in the ordering app, written by the API (POST /orders, T603): what a customer bought and paid for (T603).
+
+Prices are as they were when the order was placed, so a later change to
+the menu leaves the receipt as it was.
+
+| Field | Type | Values | Meaning |
+| --- | --- | --- | --- |
+| `order_id` | id |  | The order: its orders/{order_id} once order_placed is scored |
+| `customer_id` | id |  | Who bought it |
+| `restaurant_id` | id |  | Where from |
+| `restaurant_name` | string |  | The restaurant's name then |
+| `lines` | list of maps |  | What was in the cart, in the order it was |
+| `lines[].dish_id` | id |  | The dish |
+| `lines[].name` | string |  | What the menu called it then |
+| `lines[].price` | integer | 0 or more | What one cost then |
+| `lines[].quantity` | integer | 1 or more | How many |
+| `food` | integer | 0 or more | What the dishes came to: each line's price times quantity |
+| `delivery_fee` | integer | 0 or more | The restaurant's delivery fee then |
+| `small_order_fee` | integer | 0 or more | The small-order fee: 0 unless the food came to little |
+| `total` | integer | 0 or more | What was charged: the food and both fees |
+| `gateway` | string | one of `sandbox` | Who took the payment |
+| `charge_id` | id |  | The payment, as the gateway knows it |
+| `placed_at` | timestamp |  | When it was paid for |
+| `promised_eta` | timestamp |  | When it was promised to arrive |
+
 ## `outbox/{event_id}`
 
 One per event or rule decision whose changes Pub/Sub does not have yet, written by the API and the rules service: changes on their way to BigQuery (T306, T507).

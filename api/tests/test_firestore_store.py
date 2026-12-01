@@ -32,6 +32,7 @@ from cfi_api.store import (
     EventRecord,
     HistoryEntry,
     MemoryStore,
+    ReceiptExists,
     history_document,
     writes,
 )
@@ -669,3 +670,44 @@ def test_restaurants_are_written_and_listed_in_firestore() -> None:
     assert mine == {"rest-00": closed, "rest-01": second}
     names = [r["name"].casefold() for r in store.list_restaurants()]
     assert names == sorted(names)
+
+
+@needs_emulator
+def test_a_restaurant_is_found_and_a_receipt_is_kept_once_in_firestore() -> None:
+    # T603: POST /orders reads one restaurant and never writes a receipt over.
+    from fitcore.sim_catalog import restaurant
+
+    from cfi_api.firestore_store import FirestoreStore
+
+    store = FirestoreStore(firestore.Client(project="demo-cfi"))
+    found = restaurant(2, T0)
+    store.put_restaurant(found)
+    assert store.find_restaurant("rest-02") == found
+    assert store.find_restaurant(f"rest-{uuid.uuid4().hex[:8]}") is None
+    dish = found["dishes"][0]
+    order_id = f"ord-{uuid.uuid4().hex[:8]}"
+    receipt = {
+        "order_id": order_id,
+        "customer_id": "cust_1",
+        "restaurant_id": "rest-02",
+        "restaurant_name": found["name"],
+        "lines": [
+            {**{k: dish[k] for k in ("dish_id", "name", "price")}, "quantity": 2}
+        ],
+        "food": dish["price"] * 2,
+        "delivery_fee": found["delivery_fee"],
+        "small_order_fee": 0,
+        "total": dish["price"] * 2 + found["delivery_fee"],
+        "gateway": "sandbox",
+        "charge_id": "sandbox_1",
+        "placed_at": T0,
+        "promised_eta": T0 + timedelta(minutes=found["delivery_minutes"]),
+    }
+    assert store.find_receipt(order_id) is None
+    store.add_receipt(receipt)
+    assert store.find_receipt(order_id) == receipt
+    with pytest.raises(ReceiptExists):
+        store.add_receipt({**receipt, "charge_id": "sandbox_2"})
+    with pytest.raises(DocumentError):
+        store.add_receipt({**receipt, "order_id": f"{order_id}-x", "total": 1})
+    assert store.find_receipt(order_id) == receipt
