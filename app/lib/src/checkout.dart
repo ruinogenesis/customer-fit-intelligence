@@ -6,18 +6,21 @@ import 'accounts.dart';
 import 'addresses.dart';
 import 'cart.dart';
 import 'catalog.dart';
+import 'deliveries.dart';
 import 'orders.dart';
 import 'profile.dart';
+import 'tracking.dart';
 
 /// What ordering needs on every screen after sign-in (T603): who is
-/// ordering, the cart, and where the catalog, the address and orders come
-/// from. Home makes one, and passes it on.
+/// ordering, the cart, and where the catalog, the address, orders and their
+/// tracking (T604) come from. Home makes one, and passes it on.
 class Shop {
   Shop({
     required this.customer,
     required this.catalog,
     required this.addresses,
     required this.orders,
+    required this.deliveries,
     Cart? cart,
   }) : cart = cart ?? Cart();
 
@@ -25,7 +28,12 @@ class Shop {
   final CatalogSource catalog;
   final Addresses addresses;
   final Orders orders;
+  final Deliveries deliveries;
   final Cart cart;
+
+  /// Goes up when an order is paid for or arrives, so home's cards for
+  /// orders on their way catch up (T604).
+  final ordersChanged = ValueNotifier<int>(0);
 
   /// The small-order fee from the catalog last loaded. Nothing can be in
   /// the cart before the catalog has loaded.
@@ -180,9 +188,12 @@ class _CartScreenState extends State<CartScreen> {
       );
       if (!mounted) return;
       _cart.clear();
+      _shop.ordersChanged.value += 1;
       unawaited(
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute<void>(builder: (_) => ReceiptScreen(receipt: receipt)),
+          MaterialPageRoute<void>(
+            builder: (_) => ReceiptScreen(shop: _shop, receipt: receipt),
+          ),
         ),
       );
     } on OrderRefused catch (refused) {
@@ -437,10 +448,11 @@ String clock(DateTime time) {
 }
 
 /// After paying (T603): what was bought, what it cost, and when it should
-/// arrive.
+/// arrive; and the way to follow it (T604).
 class ReceiptScreen extends StatelessWidget {
-  const ReceiptScreen({super.key, required this.receipt});
+  const ReceiptScreen({super.key, required this.shop, required this.receipt});
 
+  final Shop shop;
   final Receipt receipt;
 
   @override
@@ -486,13 +498,25 @@ class ReceiptScreen extends StatelessWidget {
                   style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 24),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton(
-                    onPressed: () =>
-                        Navigator.of(context).popUntil((route) => route.isFirst),
-                    child: const Text('Back to restaurants'),
-                  ),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pushReplacement(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              TrackingScreen(shop: shop, orderId: receipt.orderId),
+                        ),
+                      ),
+                      child: const Text('Follow your order'),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          Navigator.of(context).popUntil((route) => route.isFirst),
+                      child: const Text('Back to restaurants'),
+                    ),
+                  ],
                 ),
               ],
             ),

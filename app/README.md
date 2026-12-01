@@ -24,6 +24,13 @@ order shows its receipt and when it should arrive. The cart's order id stays
 the same until the cart changes, so paying again after no answer is charged
 once.
 
+Following an order (T604): the receipt's Follow your order opens its
+tracking, and home shows a card for each order not yet delivered. Tracking
+says preparing, on the way or delivered, when it arrives (or did) against
+when it was promised, and asks `/api/v1/profiles/{customer_id}/deliveries`
+again every 15 seconds while it is open, until the API's sandbox courier
+has delivered it.
+
 The profile (T614), from the person icon on home: the customer's one
 delivery address and an optional note for the courier, saved, changed and
 deleted through `/api/v1/profiles/{customer_id}/address`. The form says in
