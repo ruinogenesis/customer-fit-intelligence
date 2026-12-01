@@ -155,6 +155,18 @@ Run it locally with the reference model, from the repo root:
   answers with the receipt (200) and charges once. Apps cannot read
   `receipts/` or `deliveries/` in Firestore.
 
+- Tracking (T604): each paid order gets a sandbox courier and a planned
+  arrival in `deliveries/{order_id}` (`cfi_api.deliveries.plan`): the
+  promise, about 2 minutes late on average and 4 either way, as the
+  simulator's deliveries are. Every minute the rules service's
+  `POST /deliver` records `order_delivered` for what is due, at its planned
+  time, so `orders/{order_id}` has the promised time and the actual one. A
+  customer follows their own orders: `GET /api/v1/profiles/{customer_id}/deliveries`
+  lists those not yet delivered, soonest first, and
+  `/profiles/{customer_id}/deliveries/{order_id}` tracks one (`preparing`
+  for the first half of the wait, then `on_the_way`, then `delivered`, with
+  `promised_eta` and `eta`).
+
 - Delivery address (T614): `GET`, `PUT` and `DELETE
   /api/v1/profiles/{customer_id}/address`. A customer keeps one address
   (up to 300 characters) and an optional note for the courier (up to 200),
@@ -341,6 +353,7 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | `POST /events` | admins; a customer, about themselves (T601); servers with the integration key |
 | `POST /orders` | a customer, for themselves (T603); admins |
 | `GET`, `PUT`, `DELETE /profiles/{customer_id}/address` | a customer, their own (T614); admins |
+| `GET /profiles/{customer_id}/deliveries` and `/deliveries/{order_id}` | a customer, their own (T604); admins |
 | `POST /models/{version}/promote` | admins |
 | anything the table does not list | admins |
 
@@ -542,3 +555,23 @@ One-time setup of a project (dev: T204, T205 and T208):
 23. Catalog (T602), once: write the restaurants the ordering app shows.
 
         python -m cfi_api.restaurants --project cfi-dev-th26 seed
+24. Sandbox courier (T604). Before CI deploys `cfi-rules` with
+    `CFI_REGISTRY=gcs`: grant `cfi-rules` `roles/storage.objectViewer` on
+    the bucket `cfi-dev-th26-models`, as for `cfi-api` (step 15), so it can
+    score deliveries. After that deploy: create the job that calls
+    `/deliver` every minute, as the same account as the sweep. Until both
+    are done, orders wait as due and are delivered once they are.
+
+        gcloud storage buckets add-iam-policy-binding gs://cfi-dev-th26-models \
+            --member serviceAccount:cfi-rules@cfi-dev-th26.iam.gserviceaccount.com \
+            --role roles/storage.objectViewer
+        URL=$(gcloud run services describe cfi-rules --project cfi-dev-th26 \
+            --region asia-southeast3 --format 'value(status.url)')
+        gcloud scheduler jobs create http cfi-deliver \
+            --location asia-southeast3 --project cfi-dev-th26 \
+            --schedule "* * * * *" --time-zone Asia/Bangkok \
+            --uri "$URL/deliver" --http-method POST \
+            --oidc-service-account-email \
+                cfi-sweep@cfi-dev-th26.iam.gserviceaccount.com \
+            --oidc-token-audience "$URL" \
+            --attempt-deadline 60s --max-retry-attempts 0

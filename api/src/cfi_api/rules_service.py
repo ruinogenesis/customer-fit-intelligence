@@ -1,6 +1,6 @@
 """The rules service (T501): Pub/Sub pushes each new score entry here, and
 each change to an order (T506); Cloud Scheduler calls the daily sweep
-(T505) and the dispatcher (T504).
+(T505), the dispatcher (T504) and the sandbox courier (T604).
 
 It runs as its own private Cloud Run service, cfi-rules, from the API's
 image (APP_MODULE in the Dockerfile). Cloud Run lets in only the push
@@ -32,6 +32,13 @@ Scheduler calls it every minute, as the same account. 200 with
 {"sent": n, "withheld": m}; if it fails, 500, and the next minute's call
 picks up what is left: an action is sent at most once.
 
+POST /deliver delivers the sandbox orders that are due (T604;
+cfi_api.deliveries.deliver_due): Cloud Scheduler calls it every minute, as
+the same account. Each one's order_delivered is scored here, as POST
+/events scores it, so this service loads the live model as the API does
+(MODEL_PATH, or REGISTRY "gcs"). 200 with {"delivered": n}; one that cannot
+be scored yet (no model, or too busy) stays due for the next minute.
+
 Every decision goes on to BigQuery as the API's documents do (T507,
 cfi_api.export): with TOPIC set, the store writes its outbox entry with it,
 and the service publishes it once logged. One Pub/Sub could not take stays
@@ -39,9 +46,10 @@ in the outbox, and goes with a later decision or the next sweep, or with
 the API's own leftovers.
 
 Settings, as the API's (cfi_api.app): STORE ("memory" or "firestore"),
-PROJECT, TOPIC (unset: nothing is exported) and HISTORY ("bigquery", or
+PROJECT, TOPIC (unset: nothing is exported), HISTORY ("bigquery", or
 None: the sweep reads no features.daily, so Lovemark advocacy decides
-nothing), from CFI_* environment variables or config.
+nothing), and MODEL_PATH with MODEL_VERSION or REGISTRY (unset: /deliver
+leaves everything due), from CFI_* environment variables or config.
 """
 
 import base64
@@ -54,6 +62,7 @@ from typing import Any
 
 from flask import Flask, current_app, request
 
+from cfi_api.deliveries import deliver_due
 from cfi_api.engine import (
     DELIVERED,
     WITHHELD,
@@ -65,7 +74,13 @@ from cfi_api.engine import (
     sweep,
 )
 from cfi_api.export import action_entry, export_all
-from cfi_api.runtime import make_history, make_publisher, make_store
+from cfi_api.runtime import (
+    load_model,
+    make_history,
+    make_models,
+    make_publisher,
+    make_store,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +89,9 @@ DEFAULTS: dict[str, Any] = {
     "PROJECT": None,
     "TOPIC": None,
     "HISTORY": None,
+    "MODEL_PATH": None,
+    "MODEL_VERSION": None,
+    "REGISTRY": None,
 }
 
 
@@ -173,6 +191,14 @@ def dispatch_now() -> tuple[dict[str, int], int]:
     }, 200
 
 
+def deliver_now() -> tuple[dict[str, int], int]:
+    store = current_app.extensions["cfi_store"]
+    delivered = deliver_due(store, datetime.now(UTC))
+    if delivered:
+        logger.info("The sandbox courier delivered %d", delivered)
+    return {"delivered": delivered}, 200
+
+
 def _logged(
     decided: list[dict[str, Any]], now: datetime, *, leftovers: bool = False
 ) -> None:
@@ -212,7 +238,17 @@ def create_rules_app(config: Mapping[str, Any] | None = None) -> Flask:
     app.extensions["cfi_history"] = make_history(
         app.config["HISTORY"], app.config["PROJECT"]
     )
+    # The live model, as the API's, to score what the courier delivers (T604).
+    app.extensions["cfi_model"] = load_model(
+        app.config["MODEL_PATH"], app.config["MODEL_VERSION"]
+    )
+    if app.config["REGISTRY"] is not None and app.extensions["cfi_model"]:
+        raise ValueError("set MODEL_PATH or REGISTRY, not both")
+    app.extensions["cfi_models"] = make_models(
+        app.config["REGISTRY"], app.config["PROJECT"]
+    )
     app.add_url_rule("/push", "push", push, methods=["POST"])
     app.add_url_rule("/sweep", "sweep", sweep_now, methods=["POST"])
     app.add_url_rule("/dispatch", "dispatch", dispatch_now, methods=["POST"])
+    app.add_url_rule("/deliver", "deliver", deliver_now, methods=["POST"])
     return app

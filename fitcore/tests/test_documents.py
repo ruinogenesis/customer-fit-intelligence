@@ -185,6 +185,9 @@ def _examples() -> dict[str, dict[str, Any]]:
             "address": "99/1 Soi Sukhumvit 31, Khlong Toei Nuea, Watthana, Bangkok 10110",
             "courier_note": "Leave it at the guard house",
             "expires_at": T0 + timedelta(days=30),
+            "courier_id": "courier-sandbox-07",
+            "due_at": T0 + timedelta(minutes=33),
+            "delivered_at": None,
         },
         "inbox": {
             "action_id": "act_1",
@@ -544,3 +547,14 @@ def test_a_delivery_copies_an_address_as_short_as_the_profile_keeps() -> None:
         check("deliveries", {**delivery, "address": "x" * 301})
     with pytest.raises(DocumentError, match="expires_at"):
         check("deliveries", {**delivery, "expires_at": "in a month"})
+
+
+def test_a_delivery_is_due_or_delivered_never_both() -> None:
+    # T604
+    delivery = _examples()["deliveries"]
+    arrived = T0 + timedelta(minutes=33)
+    check("deliveries", {**delivery, "due_at": None, "delivered_at": arrived})
+    with pytest.raises(DocumentError, match="never both"):
+        check("deliveries", {**delivery, "delivered_at": arrived})
+    with pytest.raises(DocumentError, match="never both"):
+        check("deliveries", {**delivery, "due_at": None})

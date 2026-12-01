@@ -73,13 +73,38 @@
     },
     {
       "collectionGroup": "deliveries",
+      "fieldPath": "courier_id",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "deliveries",
       "fieldPath": "courier_note",
       "indexes": []
     },
     {
       "collectionGroup": "deliveries",
       "fieldPath": "customer_id",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "delivered_at",
       "indexes": []
+    },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "due_at",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
     },
     {
       "collectionGroup": "deliveries",

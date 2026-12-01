@@ -6,9 +6,10 @@ app's prices are never trusted: if the total is not what the app showed,
 the order is refused with 409 and nothing is charged; so is an order from
 a customer with no delivery address in their profile (T614). Otherwise
 the card is charged (cfi_api.payments), the receipt is kept
-(receipts/{order_id}) with a copy of the address it goes to
-(deliveries/{order_id}, deleted 30 days on), and order_placed goes through
-the same steps as POST /events, so the order is scored like any other.
+(receipts/{order_id}) with a copy of the address it goes to and its
+sandbox courier's plan (deliveries/{order_id}, deleted 30 days on; T604),
+and order_placed goes through the same steps as POST /events, so the order
+is scored like any other.
 
 The app makes order_id once per checkout. Sending the same order again,
 say after a lost connection, answers with its receipt and 200, and
@@ -29,6 +30,7 @@ from werkzeug.exceptions import HTTPException
 
 from cfi_api.access import ACCESS
 from cfi_api.customers import UNSIGNED
+from cfi_api.deliveries import plan
 from cfi_api.errors import ErrorSchema
 from cfi_api.events import as_stored, receive
 from cfi_api.export import export
@@ -235,12 +237,20 @@ class Orders(MethodView):
             "promised_eta": placed_at
             + timedelta(minutes=restaurant["delivery_minutes"]),
         }
+        courier_id, due_at = plan(
+            order["order_id"],
+            placed_at,
+            timedelta(minutes=restaurant["delivery_minutes"]),
+        )
         delivery = {
             "order_id": order["order_id"],
             "customer_id": order["customer_id"],
             "address": profile["address"],
             "courier_note": profile["courier_note"],
             "expires_at": placed_at + DELIVERY_RETENTION,
+            "courier_id": courier_id,
+            "due_at": due_at,
+            "delivered_at": None,
         }
         try:
             db.add_receipt(receipt, delivery)
