@@ -183,6 +183,12 @@ class OnTheirWaySchema(Schema):
     )
 
 
+def _followed(delivery: dict[str, Any]) -> bool:
+    """Whether a delivery has a courier to follow: one written before T604
+    has none (and is gone 30 days on)."""
+    return "due_at" in delivery
+
+
 def _checked(*ids: str) -> None:
     try:
         for value in ids:
@@ -206,7 +212,7 @@ class Deliveries(MethodView):
         now = datetime.now(UTC)
         on_their_way = []
         for delivery in db.customer_deliveries(customer_id):
-            if delivery["delivered_at"] is not None:
+            if not _followed(delivery) or delivery["delivered_at"] is not None:
                 continue
             receipt = db.find_receipt(delivery["order_id"])
             if receipt is not None:
@@ -238,6 +244,7 @@ class Delivery(MethodView):
             delivery is None
             or receipt is None
             or delivery["customer_id"] != customer_id
+            or not _followed(delivery)
         ):
             abort(404, description="There is no such order.")
         return tracking(receipt, delivery, datetime.now(UTC))

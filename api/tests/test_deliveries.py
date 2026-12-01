@@ -270,6 +270,23 @@ def test_someone_elses_order_is_not_there(app: Flask, client: FlaskClient) -> No
     }
 
 
+def test_an_order_paid_before_the_courier_is_not_followed(
+    app: Flask, client: FlaskClient
+) -> None:
+    # Paid for before T604: its delivery has the address but no courier.
+    placed(app, client)
+    delivery = memory(app).documents["deliveries/ord-1"]
+    memory(app).documents["deliveries/ord-1"] = {
+        key: value
+        for key, value in delivery.items()
+        if key not in ("courier_id", "due_at", "delivered_at")
+    }
+    assert client.get(MINE).get_json() == {"deliveries": []}
+    assert client.get(f"{MINE}/ord-1").status_code == 404
+    with app.app_context():
+        assert deliver_due(memory(app), datetime.now(UTC) + timedelta(days=1)) == 0
+
+
 def test_a_customer_follows_their_own_orders_only(
     monkeypatch: pytest.MonkeyPatch, reference_model: str
 ) -> None:

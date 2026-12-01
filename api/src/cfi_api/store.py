@@ -807,8 +807,10 @@ class MemoryStore:
             due = [
                 copy.deepcopy(document)
                 for path, document in self.documents.items()
+                # As Firestore's query: no due_at (written before T604) or a
+                # null one (delivered) matches no time.
                 if path.startswith("deliveries/")
-                and document["due_at"] is not None
+                and document.get("due_at") is not None
                 and document["due_at"] <= now
             ]
         return sorted(due, key=lambda document: document["due_at"])[:limit]
