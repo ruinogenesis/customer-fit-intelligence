@@ -60,23 +60,33 @@ class SignInScreen extends StatelessWidget {
 }
 
 /// What the privacy notice says, section by section. A draft in plain
-/// language under Thailand's PDPA, to be reviewed before launch.
+/// language under Thailand's PDPA, to be reviewed before launch. The
+/// delivery address joined it in T614.
 const privacyNotice = [
   (
     'What we collect',
-    'Your Google account name and email, your orders, deliveries, ratings '
-        'and any problems you report, and how you use this app.',
+    'Your Google account name and email, the delivery address and note for '
+        'the courier you save, your orders, deliveries, ratings and any '
+        'problems you report, and how you use this app.',
   ),
   (
     'Why',
     'To take and deliver your orders, to put things right when they go '
         'wrong, and to learn how well each restaurant and courier serves you, '
-        'so we can serve you better.',
+        'so we can serve you better. We need your delivery address to deliver '
+        'what you order, and use it for nothing else.',
   ),
   (
     'Who sees it',
     'The restaurants and couriers who handle your orders, and our staff. '
-        'We do not sell it.',
+        'Your delivery address goes to the courier on each order. We do not '
+        'sell any of it.',
+  ),
+  (
+    'How long we keep it',
+    'Your delivery address until you change or delete it in your profile. '
+        'Each order keeps a copy of where it went for 30 days, then the copy '
+        'is deleted.',
   ),
   (
     'Your rights',
@@ -85,6 +95,38 @@ const privacyNotice = [
         'added before launch.',
   ),
 ];
+
+/// The privacy notice on its own, from the profile (T614).
+class PrivacyNoticeScreen extends StatelessWidget {
+  const PrivacyNoticeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Privacy notice')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                Text('How we use your information', style: theme.textTheme.titleLarge),
+                for (final (heading, text) in privacyNotice) ...[
+                  const SizedBox(height: 16),
+                  Text(heading, style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 4),
+                  Text(text),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The privacy notice and the marketing question, shown once, on sign-up.
 /// Both answers are equally easy: saying no changes nothing about ordering.

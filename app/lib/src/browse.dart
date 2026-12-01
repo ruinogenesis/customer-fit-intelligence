@@ -1,21 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
+import 'addresses.dart';
 import 'catalog.dart';
+import 'profile.dart';
 
 /// Home (T602): restaurants by name, and a search over every dish. A dish
 /// is two taps away either way: a restaurant, then the dish; or the search
-/// field, then a dish it found.
+/// field, then a dish it found. The profile is in the top bar (T614).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.customer,
     required this.catalog,
+    required this.addresses,
     required this.onSignOut,
   });
 
   final Customer customer;
   final CatalogSource catalog;
+  final Addresses addresses;
   final VoidCallback onSignOut;
 
   @override
@@ -42,6 +46,18 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('Order'),
         actions: [
+          IconButton(
+            tooltip: 'Profile',
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ProfileScreen(
+                  customer: widget.customer,
+                  addresses: widget.addresses,
+                ),
+              ),
+            ),
+          ),
           TextButton(onPressed: widget.onSignOut, child: const Text('Sign out')),
         ],
       ),

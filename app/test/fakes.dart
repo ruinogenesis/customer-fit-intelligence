@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ordering/src/accounts.dart';
+import 'package:ordering/src/addresses.dart';
 import 'package:ordering/src/catalog.dart';
 import 'package:ordering/src/events.dart';
 
@@ -117,5 +118,44 @@ class FakeCatalog implements CatalogSource {
       throw Exception('offline');
     }
     return restaurants;
+  }
+}
+
+/// The customer's address without the API: kept here, trimmed as the API
+/// trims it; each call fails while failures lasts.
+class FakeAddresses implements Addresses {
+  FakeAddresses({this.saved, this.failures = 0});
+
+  DeliveryAddress? saved;
+  int failures;
+
+  void _maybeFail() {
+    if (failures > 0) {
+      failures -= 1;
+      throw Exception('offline');
+    }
+  }
+
+  @override
+  Future<DeliveryAddress?> load() async {
+    _maybeFail();
+    return saved;
+  }
+
+  @override
+  Future<DeliveryAddress> save(DeliveryAddress address) async {
+    _maybeFail();
+    final kept = DeliveryAddress(
+      address: address.address.trim(),
+      courierNote: address.courierNote.trim(),
+    );
+    saved = kept;
+    return kept;
+  }
+
+  @override
+  Future<void> delete() async {
+    _maybeFail();
+    saved = null;
   }
 }
