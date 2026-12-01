@@ -8,6 +8,7 @@ from flask import Flask
 
 from cfi_api import (
     automations,
+    catalog,
     customers,
     drivers,
     events,
@@ -117,4 +118,5 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     api.register_blueprint(overview.blp, url_prefix=API_PREFIX)
     api.register_blueprint(automations.blp, url_prefix=API_PREFIX)
     api.register_blueprint(experiments.blp, url_prefix=API_PREFIX)
+    api.register_blueprint(catalog.blp, url_prefix=API_PREFIX)
     return app

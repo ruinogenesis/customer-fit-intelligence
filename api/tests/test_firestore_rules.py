@@ -54,6 +54,8 @@ READERS: dict[str, frozenset[str]] = {
     "budget": frozenset(),
     # In-app messages (T504): the ordering app (T601) decides who reads them.
     "inbox": frozenset(),
+    # The catalog (T602): the app reads it through the API (GET /catalog).
+    "restaurants": frozenset(),
 }
 
 # Each kind of caller, by the claims its token adds; None is no sign-in.

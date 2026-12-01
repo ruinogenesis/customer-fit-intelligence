@@ -12,8 +12,9 @@ that takes calls without Google credentials (T205). So with AUTH set to
   viewer: it reads what every role reads, and nothing more.
 - A customer of the ordering app (T601) signs in with Google and sends
   their own Firebase ID token: it opens POST /events for events about
-  themselves only, whose customer_id is their Firebase user id. A guest or
-  a token with a staff role is not a customer.
+  themselves only, whose customer_id is their Firebase user id, and GET
+  /catalog, which anyone signed in may read (T602). A guest or a token with
+  a staff role is not a customer.
 - A server may send events with the integration key in the header X-CFI-Key
   instead (WRITE_KEY, from Secret Manager). The key opens POST /events and
   nothing else.
@@ -70,12 +71,14 @@ class Rule:
     role is the lowest role that may, or None for anyone, signed in or not;
     key says whether the integration key is enough instead; customer whether
     a signed-in customer may too, about themselves (the JSON body's
-    customer_id is their user id).
+    customer_id is their user id); signed_in whether any valid token will
+    do, a customer's included (T602).
     """
 
     role: str | None = None
     key: bool = False
     customer: bool = False
+    signed_in: bool = False
 
     @property
     def security(self) -> list[dict[str, list[str]]]:
@@ -114,6 +117,8 @@ ACCESS: dict[tuple[str, str], Rule] = {
     ("overview.Trend", "GET"): Rule("viewer"),
     ("automations.RuleList", "GET"): Rule("viewer"),
     ("experiments.Experiment", "GET"): Rule("viewer"),
+    # The ordering app's catalog (T602): anyone signed in.
+    ("catalog.Catalog", "GET"): Rule("viewer", signed_in=True),
     ("models.Promote", "POST"): Rule("admin"),
 }
 
@@ -202,13 +207,13 @@ def require_access(
         claims = token_check(token) if token else None
         if claims is None:
             needs = f" or a valid {KEY_HEADER} header" if rule.key else ""
-            who = "a" if rule.customer else "a staff"
+            who = "a" if rule.customer or rule.signed_in else "a staff"
             abort(
                 401,
                 message=f"This request needs {who} sign-in token{needs}.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        elif rank(role_of(claims)) >= RANKS[rule.role]:
+        elif rank(role_of(claims)) >= RANKS[rule.role] or rule.signed_in:
             return
         elif rule.customer and is_customer(claims):
             body = request.get_json(silent=True)

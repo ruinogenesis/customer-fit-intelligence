@@ -206,6 +206,25 @@ One per dashboard user, written by admins: a dashboard user (T303).
 | `role` | string | one of `admin`, `analyst`, `viewer` | Their role; T303 keeps it in step with the custom claim |
 | `updated_at` | timestamp |  | When their role last changed |
 
+## `restaurants/{restaurant_id}`
+
+One per restaurant, with its menu, written by admins (python -m cfi_api.restaurants, T602): a restaurant and its menu (T602).
+
+| Field | Type | Values | Meaning |
+| --- | --- | --- | --- |
+| `restaurant_id` | id |  | The restaurant: the id its orders carry |
+| `name` | string |  | Its name, as customers see it |
+| `cuisine` | string |  | What it cooks, as customers browse it |
+| `delivery_fee` | integer | 0 or more | What delivery from it costs |
+| `delivery_minutes` | integer | 1 to 240 | How long its orders usually take to arrive |
+| `open` | boolean |  | Whether it takes orders: the catalog leaves out one that is not |
+| `dishes` | list of maps |  | Its menu, in the order it lists them |
+| `dishes[].dish_id` | id |  | The dish, unique across the catalog |
+| `dishes[].name` | string |  | What the menu calls it |
+| `dishes[].description` | string |  | A line about it, for the menu |
+| `dishes[].price` | integer | 0 or more | What it costs |
+| `updated_at` | timestamp |  | When it last changed |
+
 ## `outbox/{event_id}`
 
 One per event or rule decision whose changes Pub/Sub does not have yet, written by the API and the rules service: changes on their way to BigQuery (T306, T507).
