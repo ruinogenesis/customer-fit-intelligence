@@ -125,6 +125,19 @@ Run it locally with the reference model, from the repo root:
       python -m cfi_api.rules --project cfi-dev-th26 resume
       python -m cfi_api.rules --project cfi-dev-th26 uplift fee-sensitivity
 
+- Catalog (T602): `GET /api/v1/catalog` (anyone signed in: a customer of
+  the ordering app, or staff) lists every open restaurant by name, each
+  with its cuisine, delivery fee and time, and menu; money in satang. The
+  app reads it once and searches it itself. Admins write it from the
+  command line, which runs as `cfi_api.roles` does. `seed` writes the
+  simulated catalog (`fitcore.sim_catalog`: `rest-00` to `rest-39`, the
+  simulator's own restaurant ids, so simulated orders point at them) over
+  whatever is there, so running it again is safe. Apps cannot read
+  `restaurants/` in Firestore.
+
+      python -m cfi_api.restaurants --project cfi-dev-th26 seed
+      python -m cfi_api.restaurants --project cfi-dev-th26 list
+
 - Uplift (T507): `GET /api/v1/experiments/{rule_id}` (every staff role)
   gives a rule's uplift, treatment against holdout, on `reorder_14d` and
   `churn_30d`, for its dry-run decisions and, once it acts, its sent ones.
@@ -298,6 +311,7 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | --- | --- |
 | `GET /health`, `/docs`, `/openapi.json` | anyone |
 | `GET /customers`, `/customers/{id}` and its `/scores`, `/orders` and `/actions`, `/matrix`, `/overview` and `/overview/trend`, `/drivers`, `/models` and `/models/{version}/card` | every staff role |
+| `GET /catalog` | anyone signed in: a customer (T602) or staff |
 | `POST /score` | analysts and admins |
 | `POST /events` | admins; a customer, about themselves (T601); servers with the integration key |
 | `POST /models/{version}/promote` | admins |
@@ -307,7 +321,8 @@ Staff send a Firebase ID token as `Authorization: Bearer <token>`. Its
 `role` claim ranks viewer < analyst < admin, and a role may do what the
 roles below it may. A customer of the ordering app sends their own token,
 from signing in with Google: it opens `POST /events` for events whose
-`customer_id` is their Firebase user id, and nothing else. A token with no
+`customer_id` is their Firebase user id, and `GET /catalog`, and nothing
+else. A token with no
 role is a customer's; a guest's is not. A server sends the key in
 `X-CFI-Key` instead.
 No valid token (or key, where one is enough) gets 401 `unauthorized`; a
@@ -497,3 +512,6 @@ One-time setup of a project (dev: T204, T205 and T208):
                 cfi-sweep@cfi-dev-th26.iam.gserviceaccount.com \
             --oidc-token-audience "$URL" \
             --attempt-deadline 60s --max-retry-attempts 0
+23. Catalog (T602), once: write the restaurants the ordering app shows.
+
+        python -m cfi_api.restaurants --project cfi-dev-th26 seed

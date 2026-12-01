@@ -644,3 +644,28 @@ def test_the_dispatcher_in_firestore() -> None:
         )
         assert client.document(f"outbox/{entry.event_id}").get().exists
         store.sent(entry.event_id)
+
+
+@needs_emulator
+def test_restaurants_are_written_and_listed_in_firestore() -> None:
+    # T602: the catalog, written over what is there.
+    from fitcore.sim_catalog import restaurant
+
+    from cfi_api.firestore_store import FirestoreStore
+
+    store = FirestoreStore(firestore.Client(project="demo-cfi"))
+    first, second = restaurant(0, T0), restaurant(1, T0)
+    store.put_restaurant(second)
+    store.put_restaurant(first)
+    closed = {**first, "open": False, "updated_at": T0 + timedelta(hours=1)}
+    store.put_restaurant(closed)
+    with pytest.raises(DocumentError):
+        store.put_restaurant({**first, "dishes": []})
+    mine = {
+        r["restaurant_id"]: r
+        for r in store.list_restaurants()
+        if r["restaurant_id"] in {"rest-00", "rest-01"}
+    }
+    assert mine == {"rest-00": closed, "rest-01": second}
+    names = [r["name"].casefold() for r in store.list_restaurants()]
+    assert names == sorted(names)

@@ -254,6 +254,11 @@ class Browser(Protocol):
         """Every automation rule, rules/{rule_id}, by name (T406)."""
         ...
 
+    def list_restaurants(self) -> list[dict[str, Any]]:
+        """Every restaurant with its menu, restaurants/{restaurant_id}, by
+        name (T602)."""
+        ...
+
 
 class Overview(NamedTuple):
     """The Overview screen's numbers now (T402). The averages are over the
@@ -314,6 +319,11 @@ class Store(Reader, Browser, Protocol):
     ) -> dict[str, Any]:
         """Set a rule's status and updated_at; the rule as it is now. Raises
         UnknownRule, or ValueError for a status the schema refuses (T501)."""
+        ...
+
+    def put_restaurant(self, document: dict[str, Any]) -> None:
+        """Write restaurants/{restaurant_id}, checked first, over whatever
+        was there (T602)."""
         ...
 
     def add_action(
@@ -405,6 +415,10 @@ def newest_first(entries: list[ModelEntry]) -> list[ModelEntry]:
 
 def by_name(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(rules, key=lambda rule: (rule["name"].casefold(), rule["rule_id"]))
+
+
+def restaurants_by_name(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(found, key=lambda r: (r["name"].casefold(), r["restaurant_id"]))
 
 
 class UnknownRule(KeyError):
@@ -690,6 +704,16 @@ class MemoryStore:
         with self._lock:
             if path in self.documents:
                 raise ValueError(f"{document['rule_id']} is there already")
+            self.documents[path] = _as_firestore(document)
+
+    def list_restaurants(self) -> list[dict[str, Any]]:
+        found = self._found(lambda path, _: path.startswith("restaurants/"))
+        return restaurants_by_name(copy.deepcopy(found))
+
+    def put_restaurant(self, document: dict[str, Any]) -> None:
+        check("restaurants", document)
+        with self._lock:
+            path = f"restaurants/{document['restaurant_id']}"
             self.documents[path] = _as_firestore(document)
 
     def set_rule_status(

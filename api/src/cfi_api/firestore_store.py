@@ -47,6 +47,7 @@ from cfi_api.store import (
     newest_first,
     order_key,
     promoted,
+    restaurants_by_name,
     score_key,
     spend,
     with_status,
@@ -309,6 +310,17 @@ class FirestoreStore(FirestoreReader):
             snapshot.to_dict() for snapshot in self._client.collection("rules").stream()
         )
         return by_name([document for document in found if document])
+
+    def list_restaurants(self) -> list[dict[str, Any]]:
+        found = (
+            snapshot.to_dict()
+            for snapshot in self._client.collection("restaurants").stream()
+        )
+        return restaurants_by_name([document for document in found if document])
+
+    def put_restaurant(self, document: dict[str, Any]) -> None:
+        check("restaurants", document)
+        self._client.document(f"restaurants/{document['restaurant_id']}").set(document)
 
     def add_rule(self, document: dict[str, Any]) -> None:
         check("rules", document)

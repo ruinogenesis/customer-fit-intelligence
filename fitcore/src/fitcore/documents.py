@@ -1,6 +1,6 @@
 """Firestore documents v1: the shape of everything the system keeps (T301).
 
-COLLECTIONS lists the eleven collections, each with the schema its documents
+COLLECTIONS lists every collection, each with the schema its documents
 must pass. check() validates one document before it is written: the API's
 stores call it on every write, so a document of the wrong shape fails the
 request instead of reaching Firestore. Reads are not checked.
@@ -14,7 +14,8 @@ ids; timestamps carry a timezone (Firestore keeps them in UTC); money is
 whole satang. Scores are between 0 and 1.
 
 Each later task adds its own fields here: consent on customers (T610); the
-automation guardrails' settings and daily budgets (T502).
+automation guardrails' settings and daily budgets (T502); the restaurants
+and their menus the ordering app shows (T602).
 
 customer_document and order_document (and their inverses) convert
 fitcore.scoring's Customer and Order, for the API and for Cloud Functions.
@@ -529,6 +530,42 @@ class BudgetDocument(StrictSchema):
     updated_at = _time("When it last changed")
 
 
+class DishSchema(StrictSchema):
+    dish_id = _id("The dish, unique across the catalog")
+    name = _text("What the menu calls it")
+    description = _text("A line about it, for the menu")
+    price = _satang("What it costs")
+
+
+def _distinct_dishes(dishes: list[Mapping[str, Any]]) -> None:
+    ids = [dish["dish_id"] for dish in dishes]
+    if len(set(ids)) != len(ids):
+        raise ValidationError("Each dish_id may appear once.")
+
+
+class RestaurantDocument(StrictSchema):
+    """restaurants/{restaurant_id}: a restaurant and its menu (T602)."""
+
+    restaurant_id = _id("The restaurant: the id its orders carry")
+    name = _text("Its name, as customers see it")
+    cuisine = _text("What it cooks, as customers browse it")
+    delivery_fee = _satang("What delivery from it costs")
+    delivery_minutes = fields.Integer(
+        required=True,
+        strict=True,
+        validate=validate.Range(min=1, max=240),
+        metadata={"description": "How long its orders usually take to arrive"},
+    )
+    open = _flag("Whether it takes orders: the catalog leaves out one that is not")
+    dishes = fields.List(
+        fields.Nested(DishSchema),
+        required=True,
+        validate=[validate.Length(min=1), _distinct_dishes],
+        metadata={"description": "Its menu, in the order it lists them"},
+    )
+    updated_at = _time("When it last changed")
+
+
 class ModelDocument(StrictSchema):
     """models/{version}: a model version in the registry (T310)."""
 
@@ -635,6 +672,12 @@ COLLECTIONS: Mapping[str, Collection] = {
         "models/{version}", ModelDocument, "model version", "the training pipeline"
     ),
     "users": Collection("users/{uid}", UserDocument, "dashboard user", "admins"),
+    "restaurants": Collection(
+        "restaurants/{restaurant_id}",
+        RestaurantDocument,
+        "restaurant, with its menu",
+        "admins (python -m cfi_api.restaurants, T602)",
+    ),
     "outbox": Collection(
         "outbox/{event_id}",
         OutboxDocument,

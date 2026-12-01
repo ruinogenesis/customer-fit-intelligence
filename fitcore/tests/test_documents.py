@@ -134,6 +134,23 @@ def _examples() -> dict[str, dict[str, Any]]:
             "outcome": None,
             "dispatched_at": None,
         },
+        "restaurants": {
+            "restaurant_id": "rest-00",
+            "name": "Krua Khun Mae",
+            "cuisine": "Thai street food",
+            "delivery_fee": 1500,
+            "delivery_minutes": 30,
+            "open": True,
+            "dishes": [
+                {
+                    "dish_id": "rest-00-01",
+                    "name": "Pad thai with shrimp",
+                    "description": "Rice noodles with egg, tofu and peanuts",
+                    "price": 8000,
+                }
+            ],
+            "updated_at": T0,
+        },
         "inbox": {
             "action_id": "act_1",
             "rule_id": "fad-protection",
@@ -179,7 +196,7 @@ def _examples() -> dict[str, dict[str, Any]]:
 # --- Every collection ---
 
 
-def test_there_are_twelve_collections_with_an_example_each() -> None:
+def test_there_are_thirteen_collections_with_an_example_each() -> None:
     assert (
         set(COLLECTIONS)
         == set(_examples())
@@ -196,6 +213,7 @@ def test_there_are_twelve_collections_with_an_example_each() -> None:
             "settings",
             "budget",
             "inbox",
+            "restaurants",
         }
     )
 
@@ -430,3 +448,19 @@ def test_an_event_id_is_kept_as_text() -> None:
     document = _examples()["scores"]
     document["event_id"] = str(uuid.uuid4())
     check("scores", document)
+
+
+def test_a_restaurant_needs_a_menu_of_distinct_dishes() -> None:
+    # T602
+    restaurant = _examples()["restaurants"]
+    with pytest.raises(DocumentError, match="dishes"):
+        check("restaurants", {**restaurant, "dishes": []})
+    dish = restaurant["dishes"][0]
+    with pytest.raises(DocumentError, match="once"):
+        check(
+            "restaurants", {**restaurant, "dishes": [dish, {**dish, "name": "Again"}]}
+        )
+    with pytest.raises(DocumentError, match="price"):
+        check("restaurants", {**restaurant, "dishes": [{**dish, "price": -1}]})
+    with pytest.raises(DocumentError, match="delivery_minutes"):
+        check("restaurants", {**restaurant, "delivery_minutes": 0})
