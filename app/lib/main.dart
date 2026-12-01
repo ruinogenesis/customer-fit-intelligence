@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'firebase_options.dart';
 import 'src/accounts.dart';
 import 'src/app.dart';
+import 'src/catalog.dart';
 import 'src/events.dart';
 
 /// The customer ordering app (T601). lib/firebase_options.dart is made on
@@ -14,5 +15,11 @@ Future<void> main() async {
   final options = DefaultFirebaseOptions.currentPlatform;
   await Firebase.initializeApp(options: options);
   final accounts = FirebaseAccounts(iosClientId: options.iosClientId);
-  runApp(OrderingApp(accounts: accounts, events: ApiEvents(accounts)));
+  runApp(
+    OrderingApp(
+      accounts: accounts,
+      events: ApiEvents(accounts),
+      catalog: ApiCatalog(accounts),
+    ),
+  );
 }
