@@ -11,10 +11,10 @@ that takes calls without Google credentials (T205). So with AUTH set to
   allows it (the Anonymous provider in Firebase Auth), and ranks as a
   viewer: it reads what every role reads, and nothing more.
 - A customer of the ordering app (T601) signs in with Google and sends
-  their own Firebase ID token: it opens POST /events for events about
-  themselves only, whose customer_id is their Firebase user id, and GET
-  /catalog, which anyone signed in may read (T602). A guest or a token with
-  a staff role is not a customer.
+  their own Firebase ID token: it opens POST /events and POST /orders (T603)
+  for themselves only, where the body's customer_id is their Firebase user
+  id, and GET /catalog, which anyone signed in may read (T602). A guest or a
+  token with a staff role is not a customer.
 - A server may send events with the integration key in the header X-CFI-Key
   instead (WRITE_KEY, from Secret Manager). The key opens POST /events and
   nothing else.
@@ -119,6 +119,8 @@ ACCESS: dict[tuple[str, str], Rule] = {
     ("experiments.Experiment", "GET"): Rule("viewer"),
     # The ordering app's catalog (T602): anyone signed in.
     ("catalog.Catalog", "GET"): Rule("viewer", signed_in=True),
+    # The ordering app's orders (T603): a customer for themselves, or an admin.
+    ("orders.Orders", "POST"): Rule("admin", customer=True),
     ("models.Promote", "POST"): Rule("admin"),
 }
 
@@ -220,7 +222,7 @@ def require_access(
             if not isinstance(body, Mapping) or body.get("customer_id") != claims.get(
                 "uid", claims.get("sub")
             ):
-                abort(403, message="A customer may send events about themselves only.")
+                abort(403, message="A customer may act for themselves only.")
         else:
             abort(403, message=f"This request needs the {rule.role} role or higher.")
 

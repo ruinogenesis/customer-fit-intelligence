@@ -1,5 +1,6 @@
 """What the app runs with, set up once in create_app: the model (from a
-file, or from the registry), the store, the publisher and the history."""
+file, or from the registry), the store, the publisher, the history and
+the payments."""
 
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from flask import current_app
 from cfi_api.export import Publisher, PubSubPublisher
 from cfi_api.history import BigQueryHistory, History
 from cfi_api.model_registry import GcsFiles, LiveModel, MemoryFiles, Models
+from cfi_api.payments import Payments
 from cfi_api.store import MemoryStore, Reader, Store
 
 __all__ = ["LiveModel"]
@@ -132,4 +134,10 @@ def publisher() -> Publisher | None:
 def history() -> History | None:
     """The current app's history, or None when it reads no BigQuery."""
     current: History | None = current_app.extensions["cfi_history"]
+    return current
+
+
+def payments() -> Payments:
+    """The current app's payments: the sandbox, for now (T603)."""
+    current: Payments = current_app.extensions["cfi_payments"]
     return current

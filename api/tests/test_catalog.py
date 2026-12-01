@@ -35,7 +35,10 @@ def memory(app: Flask) -> MemoryStore:
 def test_the_catalog_lists_open_restaurants_by_name_with_their_menus() -> None:
     app = _app()
     client = app.test_client()
-    assert client.get(CATALOG).get_json() == {"restaurants": []}
+    assert client.get(CATALOG).get_json() == {
+        "restaurants": [],
+        "small_order": {"fee": 2000, "under": 10000},
+    }
     written = restaurants.seed(memory(app), T0)
     closed = copy.deepcopy(written[3])
     closed["open"] = False

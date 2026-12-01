@@ -15,12 +15,14 @@ whole satang. Scores are between 0 and 1.
 
 Each later task adds its own fields here: consent on customers (T610); the
 automation guardrails' settings and daily budgets (T502); the restaurants
-and their menus the ordering app shows (T602).
+and their menus the ordering app shows (T602); the receipts of the orders
+it places (T603).
 
 customer_document and order_document (and their inverses) convert
 fitcore.scoring's Customer and Order, for the API and for Cloud Functions.
 """
 
+import inspect
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
@@ -566,6 +568,58 @@ class RestaurantDocument(StrictSchema):
     updated_at = _time("When it last changed")
 
 
+# Who took the money: only the sandbox for now (T603). A payment provider
+# joins it once D1 and D2 settle who takes the money.
+GATEWAYS: tuple[str, ...] = ("sandbox",)
+
+
+class LineSchema(StrictSchema):
+    dish_id = _id("The dish")
+    name = _text("What the menu called it then")
+    price = _satang("What one cost then")
+    quantity = fields.Integer(
+        required=True,
+        strict=True,
+        validate=validate.Range(min=1),
+        metadata={"description": "How many"},
+    )
+
+
+class ReceiptDocument(StrictSchema):
+    """receipts/{order_id}: what a customer bought and paid for (T603).
+
+    Prices are as they were when the order was placed, so a later change to
+    the menu leaves the receipt as it was.
+    """
+
+    order_id = _id("The order: its orders/{order_id} once order_placed is scored")
+    customer_id = _id("Who bought it")
+    restaurant_id = _id("Where from")
+    restaurant_name = _text("The restaurant's name then")
+    lines = fields.List(
+        fields.Nested(LineSchema),
+        required=True,
+        validate=[validate.Length(min=1), _distinct_dishes],
+        metadata={"description": "What was in the cart, in the order it was"},
+    )
+    food = _satang("What the dishes came to: each line's price times quantity")
+    delivery_fee = _satang("The restaurant's delivery fee then")
+    small_order_fee = _satang("The small-order fee: 0 unless the food came to little")
+    total = _satang("What was charged: the food and both fees")
+    gateway = _choice(GATEWAYS, "Who took the payment")
+    charge_id = _id("The payment, as the gateway knows it")
+    placed_at = _time("When it was paid for")
+    promised_eta = _time("When it was promised to arrive")
+
+    @validates_schema
+    def sums_add_up(self, data: dict[str, Any], **kwargs: Any) -> None:
+        food = sum(line["price"] * line["quantity"] for line in data["lines"])
+        if data["food"] != food:
+            raise ValidationError("food must be what the lines come to.")
+        if data["total"] != food + data["delivery_fee"] + data["small_order_fee"]:
+            raise ValidationError("total must be the food and both fees.")
+
+
 class ModelDocument(StrictSchema):
     """models/{version}: a model version in the registry (T310)."""
 
@@ -677,6 +731,12 @@ COLLECTIONS: Mapping[str, Collection] = {
         RestaurantDocument,
         "restaurant, with its menu",
         "admins (python -m cfi_api.restaurants, T602)",
+    ),
+    "receipts": Collection(
+        "receipts/{order_id}",
+        ReceiptDocument,
+        "order paid for in the ordering app",
+        "the API (POST /orders, T603)",
     ),
     "outbox": Collection(
         "outbox/{event_id}",
@@ -866,7 +926,8 @@ def reference() -> str:
         "Timestamps carry a timezone and are kept in UTC; money is whole satang.",
     ]
     for collection in COLLECTIONS.values():
-        doc = re.sub(r"^\S+: ", "", collection.schema.__doc__ or "")
+        # cleandoc: Python 3.13 strips a docstring's indent itself, 3.12 doesn't.
+        doc = re.sub(r"^\S+: ", "", inspect.cleandoc(collection.schema.__doc__ or ""))
         lines += [
             "",
             f"## `{collection.path}`",

@@ -39,6 +39,7 @@ from cfi_api.store import (
     Handled,
     Overview,
     Page,
+    ReceiptExists,
     TimeKey,
     UnknownRule,
     Work,
@@ -321,6 +322,19 @@ class FirestoreStore(FirestoreReader):
     def put_restaurant(self, document: dict[str, Any]) -> None:
         check("restaurants", document)
         self._client.document(f"restaurants/{document['restaurant_id']}").set(document)
+
+    def find_restaurant(self, restaurant_id: str) -> dict[str, Any] | None:
+        return self._get(f"restaurants/{restaurant_id}")
+
+    def find_receipt(self, order_id: str) -> dict[str, Any] | None:
+        return self._get(f"receipts/{order_id}")
+
+    def add_receipt(self, document: dict[str, Any]) -> None:
+        check("receipts", document)
+        try:
+            self._client.document(f"receipts/{document['order_id']}").create(document)
+        except AlreadyExists as err:
+            raise ReceiptExists(document["order_id"]) from err
 
     def add_rule(self, document: dict[str, Any]) -> None:
         check("rules", document)

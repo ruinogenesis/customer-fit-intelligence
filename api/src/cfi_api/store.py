@@ -326,6 +326,19 @@ class Store(Reader, Browser, Protocol):
         was there (T602)."""
         ...
 
+    def find_restaurant(self, restaurant_id: str) -> dict[str, Any] | None:
+        """restaurants/{restaurant_id}, open or not, or None (T603)."""
+        ...
+
+    def find_receipt(self, order_id: str) -> dict[str, Any] | None:
+        """receipts/{order_id}, or None (T603)."""
+        ...
+
+    def add_receipt(self, document: dict[str, Any]) -> None:
+        """Write receipts/{order_id}, checked first. Raises ReceiptExists if
+        the order has one already: a receipt is never written over (T603)."""
+        ...
+
     def add_action(
         self,
         document: dict[str, Any],
@@ -423,6 +436,10 @@ def restaurants_by_name(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 class UnknownRule(KeyError):
     """No rule has this rule_id."""
+
+
+class ReceiptExists(Exception):
+    """The order has a receipt already (T603)."""
 
 
 class OverBudget(Exception):
@@ -714,6 +731,23 @@ class MemoryStore:
         check("restaurants", document)
         with self._lock:
             path = f"restaurants/{document['restaurant_id']}"
+            self.documents[path] = _as_firestore(document)
+
+    def find_restaurant(self, restaurant_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            found = self.documents.get(f"restaurants/{restaurant_id}")
+            return copy.deepcopy(found)
+
+    def find_receipt(self, order_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return copy.deepcopy(self.documents.get(f"receipts/{order_id}"))
+
+    def add_receipt(self, document: dict[str, Any]) -> None:
+        check("receipts", document)
+        path = f"receipts/{document['order_id']}"
+        with self._lock:
+            if path in self.documents:
+                raise ReceiptExists(document["order_id"])
             self.documents[path] = _as_firestore(document)
 
     def set_rule_status(

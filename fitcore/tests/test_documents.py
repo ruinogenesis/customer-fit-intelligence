@@ -151,6 +151,28 @@ def _examples() -> dict[str, dict[str, Any]]:
             ],
             "updated_at": T0,
         },
+        "receipts": {
+            "order_id": "ord_1",
+            "customer_id": "cust_1",
+            "restaurant_id": "rest-00",
+            "restaurant_name": "Krua Khun Mae",
+            "lines": [
+                {
+                    "dish_id": "rest-00-01",
+                    "name": "Pad thai with shrimp",
+                    "price": 8000,
+                    "quantity": 1,
+                }
+            ],
+            "food": 8000,
+            "delivery_fee": 1500,
+            "small_order_fee": 2000,
+            "total": 11500,
+            "gateway": "sandbox",
+            "charge_id": "sandbox_1",
+            "placed_at": T0,
+            "promised_eta": T0 + timedelta(minutes=30),
+        },
         "inbox": {
             "action_id": "act_1",
             "rule_id": "fad-protection",
@@ -196,7 +218,7 @@ def _examples() -> dict[str, dict[str, Any]]:
 # --- Every collection ---
 
 
-def test_there_are_thirteen_collections_with_an_example_each() -> None:
+def test_there_are_fourteen_collections_with_an_example_each() -> None:
     assert (
         set(COLLECTIONS)
         == set(_examples())
@@ -214,6 +236,7 @@ def test_there_are_thirteen_collections_with_an_example_each() -> None:
             "budget",
             "inbox",
             "restaurants",
+            "receipts",
         }
     )
 
@@ -464,3 +487,21 @@ def test_a_restaurant_needs_a_menu_of_distinct_dishes() -> None:
         check("restaurants", {**restaurant, "dishes": [{**dish, "price": -1}]})
     with pytest.raises(DocumentError, match="delivery_minutes"):
         check("restaurants", {**restaurant, "delivery_minutes": 0})
+
+
+def test_a_receipts_sums_add_up() -> None:
+    # T603
+    receipt = _examples()["receipts"]
+    line = receipt["lines"][0]
+    with pytest.raises(DocumentError, match="lines"):
+        check("receipts", {**receipt, "lines": []})
+    with pytest.raises(DocumentError, match="once"):
+        check("receipts", {**receipt, "lines": [line, line]})
+    with pytest.raises(DocumentError, match="quantity"):
+        check("receipts", {**receipt, "lines": [{**line, "quantity": 0}]})
+    with pytest.raises(DocumentError, match="food must be"):
+        check("receipts", {**receipt, "food": 7000, "total": 10500})
+    with pytest.raises(DocumentError, match="total must be"):
+        check("receipts", {**receipt, "total": 9500})
+    with pytest.raises(DocumentError, match="gateway"):
+        check("receipts", {**receipt, "gateway": "cash"})
