@@ -162,10 +162,19 @@ Run it locally with the reference model, from the repo root:
   `POST /deliver` records `order_delivered` for what is due, at its planned
   time, so `orders/{order_id}` has the promised time and the actual one. A
   customer follows their own orders: `GET /api/v1/profiles/{customer_id}/deliveries`
-  lists those not yet delivered, soonest first, and
+  lists those not yet delivered, and those delivered in the last 24 hours
+  still to be rated, soonest first; and
   `/profiles/{customer_id}/deliveries/{order_id}` tracks one (`preparing`
   for the first half of the wait, then `on_the_way`, then `delivered`, with
-  `promised_eta` and `eta`).
+  `promised_eta`, `eta` and `rated`).
+
+- Rating (T605): once an order is delivered, the customer rates it once:
+  `POST /api/v1/profiles/{customer_id}/deliveries/{order_id}/rating` takes
+  `food`, `courier` and `accuracy`, 1 to 5 stars each, at least one. It is
+  recorded as `rating_submitted` (one per order: its `event_id` comes from
+  the order id) and scored as `POST /events` would score it, so the food
+  and courier stars move x6 and x5 (201). The same stars sent again get the
+  first answer (200); other stars, or an order not yet delivered, get 409.
 
 - Delivery address (T614): `GET`, `PUT` and `DELETE
   /api/v1/profiles/{customer_id}/address`. A customer keeps one address
@@ -354,6 +363,7 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | `POST /orders` | a customer, for themselves (T603); admins |
 | `GET`, `PUT`, `DELETE /profiles/{customer_id}/address` | a customer, their own (T614); admins |
 | `GET /profiles/{customer_id}/deliveries` and `/deliveries/{order_id}` | a customer, their own (T604); admins |
+| `POST /profiles/{customer_id}/deliveries/{order_id}/rating` | a customer, their own (T605); admins |
 | `POST /models/{version}/promote` | admins |
 | anything the table does not list | admins |
 
