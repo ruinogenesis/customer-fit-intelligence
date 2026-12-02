@@ -248,14 +248,33 @@ class FakeDeliveries implements Deliveries {
   final List<Tracking> orders;
   bool failing = false;
   int checks = 0;
+  int lists = 0;
+
+  /// Each rating taken, by order id.
+  final ratings = <String, Rating>{};
+
+  /// When set, rate() is refused with it.
+  RatingRefused? refusal;
 
   @override
   Future<List<Tracking>> onTheirWay() async {
+    lists += 1;
     if (failing) throw Exception('offline');
     return [
       for (final order in orders)
-        if (!order.delivered) order,
+        if (!order.delivered || !order.rated) order,
     ];
+  }
+
+  @override
+  Future<void> rate(String orderId, Rating rating) async {
+    if (failing) throw Exception('offline');
+    final refused = refusal;
+    if (refused != null) throw refused;
+    final at = orders.indexWhere((order) => order.orderId == orderId);
+    if (at < 0) throw OrderGone(orderId);
+    ratings[orderId] = rating;
+    orders[at] = _with(orders[at], rated: true);
   }
 
   @override
@@ -271,16 +290,19 @@ class FakeDeliveries implements Deliveries {
   /// Moves an order to stage, arriving at eta.
   void move(String orderId, Stage stage, DateTime eta) {
     final at = orders.indexWhere((order) => order.orderId == orderId);
-    final order = orders[at];
-    orders[at] = Tracking(
-      orderId: order.orderId,
-      restaurantName: order.restaurantName,
-      stage: stage,
-      placedAt: order.placedAt,
-      promisedEta: order.promisedEta,
-      eta: eta,
-    );
+    orders[at] = _with(orders[at], stage: stage, eta: eta);
   }
+
+  static Tracking _with(Tracking order, {Stage? stage, DateTime? eta, bool? rated}) =>
+      Tracking(
+        orderId: order.orderId,
+        restaurantName: order.restaurantName,
+        stage: stage ?? order.stage,
+        placedAt: order.placedAt,
+        promisedEta: order.promisedEta,
+        eta: eta ?? order.eta,
+        rated: rated ?? order.rated,
+      );
 }
 
 /// An order from Krua Khun Mae at 06:00 UTC, promised for 06:30 and
@@ -293,4 +315,14 @@ final kruaOrder = Tracking(
   placedAt: placedAt,
   promisedEta: placedAt.add(const Duration(minutes: 30)),
   eta: placedAt.add(const Duration(minutes: 33)),
+);
+
+/// The same order, delivered at 06:32 and not yet rated (T605).
+final kruaDelivered = Tracking(
+  orderId: 'order-1',
+  restaurantName: 'Krua Khun Mae',
+  stage: Stage.delivered,
+  placedAt: placedAt,
+  promisedEta: placedAt.add(const Duration(minutes: 30)),
+  eta: placedAt.add(const Duration(minutes: 32)),
 );

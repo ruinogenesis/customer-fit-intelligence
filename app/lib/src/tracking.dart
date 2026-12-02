@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'checkout.dart' show Shop, clock;
 import 'deliveries.dart';
+import 'rating.dart';
 
 /// How often an open tracking screen, and home while an order is on its
 /// way, ask the API again (T604). Push comes with T611.
@@ -31,7 +32,8 @@ String howItGoes(Tracking tracking) {
 
 /// One order, followed live (T604): preparing, on the way, delivered, and
 /// when it arrives against when it was promised. Asks again every
-/// followEvery while open, until it is delivered.
+/// followEvery while open, until it is delivered; then offers to rate it
+/// (T605).
 class TrackingScreen extends StatefulWidget {
   const TrackingScreen({super.key, required this.shop, required this.orderId});
 
@@ -87,6 +89,10 @@ class _TrackingScreenState extends State<TrackingScreen> {
         _failed = true;
       });
     }
+  }
+
+  Future<void> _rate(Tracking tracking) async {
+    if (await rateOrder(context, widget.shop, tracking)) await _check();
   }
 
   @override
@@ -158,6 +164,19 @@ class _TrackingScreenState extends State<TrackingScreen> {
             ],
           ),
         ),
+      if (tracking.delivered) ...[
+        const SizedBox(height: 24),
+        if (tracking.rated)
+          Text('Thanks for rating this order.', style: muted)
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton(
+              onPressed: () => unawaited(_rate(tracking)),
+              child: const Text('Rate your order'),
+            ),
+          ),
+      ],
       if (_failed) ...[
         const SizedBox(height: 16),
         Text("Couldn't check just now. Trying again.", style: muted),
@@ -167,8 +186,10 @@ class _TrackingScreenState extends State<TrackingScreen> {
 }
 
 /// On home (T604): a card for each order not yet delivered, which opens its
-/// tracking. Loads with home, after each payment, and every followEvery
-/// while any order is on its way.
+/// tracking; and for each delivered in the last 24 hours and not yet rated,
+/// one that asks how it was and opens its rating (T605). Loads with home,
+/// after each payment, arrival or rating, and every followEvery while any
+/// order is on its way.
 class OnTheirWay extends StatefulWidget {
   const OnTheirWay({super.key, required this.shop});
 
@@ -208,7 +229,7 @@ class _OnTheirWayState extends State<OnTheirWay> {
       setState(() {
         _orders = orders;
       });
-      if (orders.isNotEmpty) _next = Timer(followEvery, _reload);
+      if (orders.any((order) => !order.delivered)) _next = Timer(followEvery, _reload);
     } catch (_) {
       // Home stays as it was; the next payment or visit asks again.
     }
@@ -222,19 +243,28 @@ class _OnTheirWayState extends State<OnTheirWay> {
       children: [
         for (final order in _orders)
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.delivery_dining),
-              title: Text('${order.restaurantName}: ${stageName(order.stage).toLowerCase()}'),
-              subtitle: Text(howItGoes(order)),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => TrackingScreen(shop: widget.shop, orderId: order.orderId),
-                ),
-              ),
-            ),
+            child: order.toRate ? _howWasIt(context, order) : _onItsWay(context, order),
           ),
         const SizedBox(height: 12),
       ],
     );
   }
+
+  Widget _howWasIt(BuildContext context, Tracking order) => ListTile(
+        leading: const Icon(Icons.star_outline),
+        title: Text('How was ${order.restaurantName}?'),
+        subtitle: Text('Delivered at ${clock(order.eta)}. Tap to rate it.'),
+        onTap: () => unawaited(rateOrder(context, widget.shop, order)),
+      );
+
+  Widget _onItsWay(BuildContext context, Tracking order) => ListTile(
+        leading: const Icon(Icons.delivery_dining),
+        title: Text('${order.restaurantName}: ${stageName(order.stage).toLowerCase()}'),
+        subtitle: Text(howItGoes(order)),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => TrackingScreen(shop: widget.shop, orderId: order.orderId),
+          ),
+        ),
+      );
 }
