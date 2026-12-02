@@ -16,6 +16,7 @@ const onTheWay = {
   'placed_at': '2026-12-02T06:00:00+00:00',
   'promised_eta': '2026-12-02T06:30:00+00:00',
   'eta': '2026-12-02T06:33:00+00:00',
+  'rated': false,
 };
 
 http.Response answer(Object body, int status) =>
@@ -89,5 +90,56 @@ void main() {
       eta: placedAt.add(const Duration(minutes: 30, seconds: 20)),
     );
     expect(howItGoes(onTime), endsWith(', on time'));
+  });
+  test("a rating goes to POST .../rating with the customer's token, stars given only",
+      () async {
+    final sent = <http.Request>[];
+    final deliveries = api((request) async {
+      sent.add(request);
+      return answer({'order_id': 'order-1', 'food': 5, 'accuracy': 4}, 201);
+    });
+    await deliveries.rate('order-1', const Rating(food: 5, accuracy: 4));
+    final request = sent.single;
+    expect(request.method, 'POST');
+    expect(
+      request.url.toString(),
+      'https://api.example/api/v1/profiles/cust-1/deliveries/order-1/rating',
+    );
+    expect(request.headers['Authorization'], 'Bearer token-1');
+    expect(request.headers['Content-Type'], startsWith('application/json'));
+    expect(jsonDecode(request.body), {'food': 5, 'accuracy': 4});
+    // The same stars again: the API answers 200, which is just as good.
+    final again = api((request) async => answer({'order_id': 'order-1'}, 200));
+    await again.rate('order-1', const Rating(food: 5, accuracy: 4));
+  });
+
+  test("a refused rating carries the API's message, or a plain one", () async {
+    final rated = api(
+      (request) async => answer({'message': 'This order has been rated already.'}, 409),
+    );
+    await expectLater(
+      rated.rate('order-1', const Rating(courier: 3)),
+      throwsA(isA<RatingRefused>()
+          .having((e) => e.status, 'status', 409)
+          .having((e) => e.message, 'message', 'This order has been rated already.')),
+    );
+    final broken = api((request) async => http.Response('Server Error', 503));
+    await expectLater(
+      broken.rate('order-1', const Rating(courier: 3)),
+      throwsA(isA<RatingRefused>().having((e) => e.message, 'message', unrated)),
+    );
+  });
+
+  test('a delivered order still to rate is to rate; a rated one is not', () {
+    expect(kruaOrder.toRate, isFalse);
+    expect(kruaDelivered.toRate, isTrue);
+    final rated = Tracking.fromJson({
+      ...onTheWay,
+      'status': 'delivered',
+      'rated': true,
+    });
+    expect((rated.delivered, rated.rated, rated.toRate), (true, true, false));
+    expect(const Rating().isEmpty, isTrue);
+    expect(const Rating(courier: 2).toJson(), {'courier': 2});
   });
 }

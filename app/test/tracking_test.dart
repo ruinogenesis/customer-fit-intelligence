@@ -64,10 +64,11 @@ void main() {
     final last = deliveries.checks;
     await tester.pump(followEvery * 3);
     expect(deliveries.checks, last);
-    // And home's card for it is gone.
+    // And home's card for it asks how it was instead (T605).
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.textContaining('Krua Khun Mae:'), findsNothing);
+    expect(find.text('How was Krua Khun Mae?'), findsOneWidget);
   });
 
   testWidgets('home moves an order along while it is on its way', (tester) async {

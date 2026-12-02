@@ -31,6 +31,13 @@ when it was promised, and asks `/api/v1/profiles/{customer_id}/deliveries`
 again every 15 seconds while it is open, until the API's sandbox courier
 has delivered it.
 
+Rating (T605): a delivered order's tracking offers Rate your order, and for
+24 hours home's card asks How was it? until it is rated. One screen takes
+food, courier and accuracy, 1 to 5 stars each; any one is enough, and
+tapping a chosen star again clears it. It goes to
+`POST /api/v1/profiles/{customer_id}/deliveries/{order_id}/rating`, once
+per order.
+
 The profile (T614), from the person icon on home: the customer's one
 delivery address and an optional note for the courier, saved, changed and
 deleted through `/api/v1/profiles/{customer_id}/address`. The form says in
