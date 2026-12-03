@@ -33,6 +33,7 @@ from cfi_api.store import (
     HistoryEntry,
     MemoryStore,
     ReceiptExists,
+    ReportExists,
     history_document,
     writes,
 )
@@ -798,3 +799,35 @@ def test_the_courier_finds_whats_due_and_a_customer_their_deliveries() -> None:
     assert mine == {first, later}
     store.deliver(f"{customer_id}-gone", now)
     assert store.find_delivery(f"{customer_id}-gone") is None
+
+
+@needs_emulator
+def test_an_issue_report_is_kept_once_in_firestore() -> None:
+    # T606: one report per order, never written over, nor written when it
+    # fails its check.
+    from cfi_api.firestore_store import FirestoreStore
+
+    store = FirestoreStore(firestore.Client(project="demo-cfi"))
+    order_id = f"ord-{uuid.uuid4().hex[:8]}"
+    report = {
+        "order_id": order_id,
+        "customer_id": "cust_1",
+        "issue_type": "missing",
+        "dishes": [
+            {"dish_id": "rest-02-01", "name": "Pad thai", "price": 8000, "quantity": 1}
+        ],
+        "refund": 8000,
+        "gateway": "sandbox",
+        "refund_id": "sandbox_refund_1",
+        "reported_at": T0,
+    }
+    assert store.find_issue_report(order_id) is None
+    store.add_issue_report(report)
+    assert store.find_issue_report(order_id) == report
+    with pytest.raises(ReportExists):
+        store.add_issue_report({**report, "issue_type": "cold", "dishes": []})
+    other = f"{order_id}-x"
+    with pytest.raises(DocumentError):
+        store.add_issue_report({**report, "order_id": other, "dishes": []})
+    assert store.find_issue_report(order_id) == report
+    assert store.find_issue_report(other) is None

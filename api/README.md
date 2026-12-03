@@ -176,6 +176,25 @@ Run it locally with the reference model, from the repo root:
   and courier stars move x6 and x5 (201). The same stars sent again get the
   first answer (200); other stars, or an order not yet delivered, get 409.
 
+- Problem reports (T606): within 24 hours of an order's delivery, the
+  customer reports a problem with it once:
+  `POST /api/v1/profiles/{customer_id}/deliveries/{order_id}/issue` takes
+  `issue_type` (`missing`, `wrong`, `cold` or `late`) and, for missing or
+  wrong items, `dishes` (each `dish_id`, and a `quantity`, all of it when
+  left out). The sandbox refunds the card at once (`cfi_api.issues`):
+  missing or wrong dishes in full at the receipt's prices, cold food 20% of
+  the food, lateness the delivery fee, and lateness only for an order that
+  arrived at least 30 seconds after its promise (a minute, as the app
+  rounds it). The report is kept in `issue_reports/{order_id}`, which apps
+  cannot read and which is not exported; its `order_issue` brings Service
+  recovery through the rules service, and a `support_case` records the
+  refund, both scored as `POST /events` would (201). The same report sent
+  again answers as the first did and refunds nothing more (200); another
+  gets 409. Afterwards `POST .../issue/satisfaction` takes how it was
+  handled, 1 to 5 stars, once: the case again, with its satisfaction, which
+  measures x8. Tracking says `reported`, and carries the order's `lines`
+  and `delivery_fee` for the app's report form.
+
 - Delivery address (T614): `GET`, `PUT` and `DELETE
   /api/v1/profiles/{customer_id}/address`. A customer keeps one address
   (up to 300 characters) and an optional note for the courier (up to 200),
@@ -364,6 +383,7 @@ against the table `ACCESS` in `src/cfi_api/access.py`:
 | `GET`, `PUT`, `DELETE /profiles/{customer_id}/address` | a customer, their own (T614); admins |
 | `GET /profiles/{customer_id}/deliveries` and `/deliveries/{order_id}` | a customer, their own (T604); admins |
 | `POST /profiles/{customer_id}/deliveries/{order_id}/rating` | a customer, their own (T605); admins |
+| `POST /profiles/{customer_id}/deliveries/{order_id}/issue` and `/issue/satisfaction` | a customer, their own (T606); admins |
 | `POST /models/{version}/promote` | admins |
 | anything the table does not list | admins |
 

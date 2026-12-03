@@ -29,6 +29,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
+from fitcore.documents import LineSchema
 from fitcore.schemas import SCHEMA_VERSION, EventSchema, check_id
 from fitcore.sim_orders import LATENESS_MEAN, LATENESS_SPREAD, PROMISE_LOW
 from flask import abort
@@ -181,10 +182,13 @@ def tracking(
     delivery: dict[str, Any],
     now: datetime,
     rated: bool = False,
+    reported: bool = False,
 ) -> dict[str, Any]:
     """Where an order is: preparing for the first half of the wait, then on
-    the way until it is delivered. eta is when it arrives, or did; rated,
-    whether the customer has rated it."""
+    the way until it is delivered. eta is when it arrives, or did; rated and
+    reported, whether the customer has rated it (T605) and reported a
+    problem with it (T606). Its lines and delivery fee are what a report
+    can refund."""
     placed_at = receipt["placed_at"]
     delivered_at = delivery["delivered_at"]
     eta = delivered_at if delivered_at is not None else delivery["due_at"]
@@ -202,6 +206,9 @@ def tracking(
         "promised_eta": receipt["promised_eta"],
         "eta": eta,
         "rated": rated,
+        "reported": reported,
+        "lines": receipt["lines"],
+        "delivery_fee": receipt["delivery_fee"],
     }
 
 
@@ -223,6 +230,18 @@ class TrackingSchema(Schema):
     )
     rated = fields.Boolean(
         required=True, metadata={"description": "Whether the customer rated it"}
+    )
+    reported = fields.Boolean(
+        required=True,
+        metadata={"description": "Whether the customer reported a problem with it"},
+    )
+    lines = fields.List(
+        fields.Nested(LineSchema),
+        required=True,
+        metadata={"description": "What was ordered, at the prices paid"},
+    )
+    delivery_fee = fields.Integer(
+        required=True, metadata={"description": "The delivery fee paid, in satang"}
     )
 
 
@@ -304,8 +323,13 @@ class Deliveries(MethodView):
             ):
                 continue
             receipt = db.find_receipt(delivery["order_id"])
-            if receipt is not None:
-                on_their_way.append(tracking(receipt, delivery, now))
+            if receipt is None:
+                continue
+            reported = (
+                delivered_at is not None
+                and db.find_issue_report(delivery["order_id"]) is not None
+            )
+            on_their_way.append(tracking(receipt, delivery, now, False, reported))
         on_their_way.sort(key=lambda each: each["eta"])
         return {"deliveries": on_their_way}
 
@@ -336,8 +360,10 @@ class Delivery(MethodView):
             or not _followed(delivery)
         ):
             abort(404, description="There is no such order.")
-        rated = delivery["delivered_at"] is not None and _rated(db, order_id)
-        return tracking(receipt, delivery, datetime.now(UTC), rated)
+        delivered = delivery["delivered_at"] is not None
+        rated = delivered and _rated(db, order_id)
+        reported = delivered and db.find_issue_report(order_id) is not None
+        return tracking(receipt, delivery, datetime.now(UTC), rated, reported)
 
 
 @blp.route("/profiles/<customer_id>/deliveries/<order_id>/rating")

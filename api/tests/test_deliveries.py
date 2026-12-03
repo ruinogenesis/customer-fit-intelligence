@@ -82,11 +82,14 @@ def test_a_plan_is_the_promise_give_or_take_and_the_same_every_time() -> None:
 
 
 def test_tracking_is_preparing_then_on_the_way_then_delivered() -> None:
+    lines = [{"dish_id": "d1", "name": "Pad thai", "price": 8000, "quantity": 1}]
     receipt = {
         "order_id": "ord-1",
         "restaurant_name": "Krua Khun Mae",
         "placed_at": T0,
         "promised_eta": T0 + timedelta(minutes=30),
+        "lines": lines,
+        "delivery_fee": 3500,
     }
     delivery = {"due_at": T0 + timedelta(minutes=34), "delivered_at": None}
     at = [
@@ -106,6 +109,9 @@ def test_tracking_is_preparing_then_on_the_way_then_delivered() -> None:
         "promised_eta": T0 + timedelta(minutes=30),
         "eta": T0 + timedelta(minutes=34),
         "rated": False,
+        "reported": False,
+        "lines": lines,
+        "delivery_fee": 3500,
     }
     arrived = {"due_at": None, "delivered_at": T0 + timedelta(minutes=33)}
     done = tracking(receipt, arrived, T0 + timedelta(minutes=34))
@@ -239,6 +245,17 @@ def test_a_customer_follows_their_orders_until_delivered(
             "promised_eta": (placed_at + timedelta(minutes=30)).isoformat(),
             "eta": due_at.isoformat(),
             "rated": False,
+            "reported": False,
+            # What a problem report could refund (T606).
+            "lines": [
+                {
+                    "dish_id": "rest-00-01",
+                    "name": "Pad thai with shrimp",
+                    "price": 8000,
+                    "quantity": 1,
+                }
+            ],
+            "delivery_fee": 1500,
         }
     ]
     one = client.get(f"{MINE}/ord-1")

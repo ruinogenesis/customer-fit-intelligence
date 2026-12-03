@@ -189,6 +189,23 @@ def _examples() -> dict[str, dict[str, Any]]:
             "due_at": T0 + timedelta(minutes=33),
             "delivered_at": None,
         },
+        "issue_reports": {
+            "order_id": "ord_1",
+            "customer_id": "cust_1",
+            "issue_type": "missing",
+            "dishes": [
+                {
+                    "dish_id": "rest-02-d1",
+                    "name": "Pad thai",
+                    "price": 8000,
+                    "quantity": 1,
+                }
+            ],
+            "refund": 8000,
+            "gateway": "sandbox",
+            "refund_id": "sandbox_refund_1",
+            "reported_at": T0 + timedelta(minutes=40),
+        },
         "inbox": {
             "action_id": "act_1",
             "rule_id": "fad-protection",
@@ -234,7 +251,7 @@ def _examples() -> dict[str, dict[str, Any]]:
 # --- Every collection ---
 
 
-def test_there_are_sixteen_collections_with_an_example_each() -> None:
+def test_there_are_seventeen_collections_with_an_example_each() -> None:
     assert (
         set(COLLECTIONS)
         == set(_examples())
@@ -255,6 +272,7 @@ def test_there_are_sixteen_collections_with_an_example_each() -> None:
             "receipts",
             "profiles",
             "deliveries",
+            "issue_reports",
         }
     )
 
@@ -547,6 +565,38 @@ def test_a_delivery_copies_an_address_as_short_as_the_profile_keeps() -> None:
         check("deliveries", {**delivery, "address": "x" * 301})
     with pytest.raises(DocumentError, match="expires_at"):
         check("deliveries", {**delivery, "expires_at": "in a month"})
+
+
+def test_an_issue_report_names_dishes_only_for_missing_or_wrong_items() -> None:
+    # T606
+    report = _examples()["issue_reports"]
+    check("issue_reports", {**report, "issue_type": "wrong"})
+    cold = {**report, "issue_type": "cold", "dishes": [], "refund": 1600}
+    check("issue_reports", cold)
+    with pytest.raises(DocumentError, match="only then"):
+        check("issue_reports", {**report, "dishes": []})
+    with pytest.raises(DocumentError, match="only then"):
+        check("issue_reports", {**cold, "dishes": report["dishes"]})
+    with pytest.raises(DocumentError, match="Each dish_id"):
+        check("issue_reports", {**report, "dishes": report["dishes"] * 2})
+
+
+def test_an_issue_report_has_a_refund_id_for_a_refund_only() -> None:
+    # T606: a late order with no delivery fee refunds nothing.
+    late = {
+        **_examples()["issue_reports"],
+        "issue_type": "late",
+        "dishes": [],
+        "refund": 0,
+        "refund_id": None,
+    }
+    check("issue_reports", late)
+    with pytest.raises(DocumentError, match="refund_id"):
+        check("issue_reports", {**late, "refund_id": "sandbox_refund_1"})
+    with pytest.raises(DocumentError, match="refund_id"):
+        check("issue_reports", {**late, "refund": 2500})
+    with pytest.raises(DocumentError, match="refund"):
+        check("issue_reports", {**late, "refund": -1})
 
 
 def test_a_delivery_is_due_or_delivered_never_both() -> None:
