@@ -288,6 +288,30 @@ and delivered_at says when it did.
 | `due_at` | timestamp | or null | When the courier will arrive; null once delivered. The courier job delivers what is due |
 | `delivered_at` | timestamp | or null | When it was delivered; null until then |
 
+## `issue_reports/{order_id}`
+
+One per order a customer reported a problem with, and its refund, written by the API, for that customer (POST .../deliveries/{order_id}/issue, T606): a customer's report of a problem with a
+delivered order, and its refund (T606). One per order, never written over.
+
+Missing or wrong items refund the dishes named, in full; cold food a
+share of the food; lateness the delivery fee. The refund is 0, with no
+refund_id, when nothing was due.
+
+| Field | Type | Values | Meaning |
+| --- | --- | --- | --- |
+| `order_id` | id |  | The order: its receipts/{order_id} |
+| `customer_id` | id |  | Whose order |
+| `issue_type` | string | one of `missing`, `wrong`, `cold`, `late` | What went wrong |
+| `dishes` | list of maps |  | The dishes missing or wrong, at the receipt's prices; empty for cold or late |
+| `dishes[].dish_id` | id |  | The dish |
+| `dishes[].name` | string |  | What the menu called it then |
+| `dishes[].price` | integer | 0 or more | What one cost then |
+| `dishes[].quantity` | integer | 1 or more | How many |
+| `refund` | integer | 0 or more | What was refunded to the card |
+| `gateway` | string | one of `sandbox` | Who refunded it |
+| `refund_id` | id | or null | The refund, as the gateway knows it; null when nothing was refunded |
+| `reported_at` | timestamp |  | When the customer reported it |
+
 ## `outbox/{event_id}`
 
 One per event or rule decision whose changes Pub/Sub does not have yet, written by the API and the rules service: changes on their way to BigQuery (T306, T507).

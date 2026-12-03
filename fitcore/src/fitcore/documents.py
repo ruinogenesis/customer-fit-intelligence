@@ -689,6 +689,47 @@ class DeliveryDocument(StrictSchema):
             raise ValidationError("One of due_at and delivered_at, never both.")
 
 
+# The issues whose refund is the dishes the customer names (T606).
+DISH_ISSUES: tuple[str, ...] = ("missing", "wrong")
+
+
+class IssueReportDocument(StrictSchema):
+    """issue_reports/{order_id}: a customer's report of a problem with a
+    delivered order, and its refund (T606). One per order, never written over.
+
+    Missing or wrong items refund the dishes named, in full; cold food a
+    share of the food; lateness the delivery fee. The refund is 0, with no
+    refund_id, when nothing was due.
+    """
+
+    order_id = _id("The order: its receipts/{order_id}")
+    customer_id = _id("Whose order")
+    issue_type = _choice(ISSUE_TYPES, "What went wrong")
+    dishes = fields.List(
+        fields.Nested(LineSchema),
+        required=True,
+        validate=_distinct_dishes,
+        metadata={
+            "description": "The dishes missing or wrong, at the receipt's prices; "
+            "empty for cold or late"
+        },
+    )
+    refund = _satang("What was refunded to the card")
+    gateway = _choice(GATEWAYS, "Who refunded it")
+    refund_id = _id(
+        "The refund, as the gateway knows it; null when nothing was refunded",
+        allow_none=True,
+    )
+    reported_at = _time("When the customer reported it")
+
+    @validates_schema
+    def dishes_and_refund_fit(self, data: dict[str, Any], **kwargs: Any) -> None:
+        if bool(data["dishes"]) != (data["issue_type"] in DISH_ISSUES):
+            raise ValidationError("Dishes for missing or wrong items, and only then.")
+        if (data["refund_id"] is None) != (data["refund"] == 0):
+            raise ValidationError("A refund_id for a refund, and only then.")
+
+
 class ModelDocument(StrictSchema):
     """models/{version}: a model version in the registry (T310)."""
 
@@ -818,6 +859,12 @@ COLLECTIONS: Mapping[str, Collection] = {
         DeliveryDocument,
         "order paid for in the ordering app, for 30 days",
         "the API, with the receipt (POST /orders, T603)",
+    ),
+    "issue_reports": Collection(
+        "issue_reports/{order_id}",
+        IssueReportDocument,
+        "order a customer reported a problem with, and its refund",
+        "the API, for that customer (POST .../deliveries/{order_id}/issue, T606)",
     ),
     "outbox": Collection(
         "outbox/{event_id}",

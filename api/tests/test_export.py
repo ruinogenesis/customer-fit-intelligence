@@ -62,6 +62,8 @@ NOT_EXPORTED = {
     "with the basket and the fees",
     "profiles": "a customer's delivery address (T614): kept for delivery alone",
     "deliveries": "an order's copy of its address (T603), for delivery alone",
+    "issue_reports": "a problem with an order and its refund (T606); its "
+    "order_issue and support_case are exported, with the refund",
 }
 
 needs_emulators = pytest.mark.skipif(

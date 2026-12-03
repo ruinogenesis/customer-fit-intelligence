@@ -15,6 +15,7 @@ from cfi_api import (
     events,
     experiments,
     health,
+    issues,
     matrix,
     models,
     orders,
@@ -128,4 +129,5 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     api.register_blueprint(orders.blp, url_prefix=API_PREFIX)
     api.register_blueprint(profiles.blp, url_prefix=API_PREFIX)
     api.register_blueprint(deliveries.blp, url_prefix=API_PREFIX)
+    api.register_blueprint(issues.blp, url_prefix=API_PREFIX)
     return app

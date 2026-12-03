@@ -19,7 +19,13 @@ from cfi_api import create_app, pricing
 from cfi_api.access import ACCESS, EMULATOR
 from cfi_api.deliveries import plan
 from cfi_api.orders import DELIVERY_RETENTION, order_placed
-from cfi_api.payments import DECLINED_CARD, SANDBOX_CARD, Charge, SandboxPayments
+from cfi_api.payments import (
+    DECLINED_CARD,
+    SANDBOX_CARD,
+    Charge,
+    Refund,
+    SandboxPayments,
+)
 from cfi_api.runtime import load_model
 from cfi_api.store import MemoryStore
 
@@ -63,14 +69,19 @@ ORDER: dict[str, Any] = {
 
 
 class Recorder(SandboxPayments):
-    """The sandbox, noting every charge it is asked for."""
+    """The sandbox, noting every charge and refund it is asked for."""
 
     def __init__(self) -> None:
         self.charges: list[tuple[int, str, str]] = []
+        self.refunds: list[tuple[str, int, str]] = []
 
     def charge(self, amount: int, card: str, reference: str) -> Charge:
         self.charges.append((amount, card, reference))
         return super().charge(amount, card, reference)
+
+    def refund(self, charge_id: str, amount: int, reference: str) -> Refund:
+        self.refunds.append((charge_id, amount, reference))
+        return super().refund(charge_id, amount, reference)
 
 
 def _app(**config: Any) -> Flask:

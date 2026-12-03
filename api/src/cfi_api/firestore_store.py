@@ -40,6 +40,7 @@ from cfi_api.store import (
     Overview,
     Page,
     ReceiptExists,
+    ReportExists,
     TimeKey,
     UnknownRule,
     Work,
@@ -372,6 +373,17 @@ class FirestoreStore(FirestoreReader):
         delivered = {**found, "due_at": None, "delivered_at": at}
         check("deliveries", delivered)
         self._client.document(f"deliveries/{order_id}").set(delivered)
+
+    def find_issue_report(self, order_id: str) -> dict[str, Any] | None:
+        return self._get(f"issue_reports/{order_id}")
+
+    def add_issue_report(self, document: dict[str, Any]) -> None:
+        check("issue_reports", document)
+        order_id = document["order_id"]
+        try:
+            self._client.document(f"issue_reports/{order_id}").create(document)
+        except AlreadyExists as err:
+            raise ReportExists(order_id) from err
 
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         return self._get(f"profiles/{customer_id}")

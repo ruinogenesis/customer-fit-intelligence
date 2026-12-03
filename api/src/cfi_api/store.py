@@ -360,6 +360,15 @@ class Store(Reader, Browser, Protocol):
         delivered_at at. Nothing if it is gone (T604)."""
         ...
 
+    def find_issue_report(self, order_id: str) -> dict[str, Any] | None:
+        """issue_reports/{order_id}, or None (T606)."""
+        ...
+
+    def add_issue_report(self, document: dict[str, Any]) -> None:
+        """Write issue_reports/{order_id}, checked first. Raises ReportExists,
+        writing nothing, if the order has a report already (T606)."""
+        ...
+
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         """profiles/{customer_id}, or None (T614)."""
         ...
@@ -474,6 +483,10 @@ class UnknownRule(KeyError):
 
 class ReceiptExists(Exception):
     """The order has a receipt already (T603)."""
+
+
+class ReportExists(Exception):
+    """The order has an issue report already (T606)."""
 
 
 class OverBudget(Exception):
@@ -824,6 +837,18 @@ class MemoryStore:
             delivered = {**found, "due_at": None, "delivered_at": at}
             check("deliveries", delivered)
             self.documents[path] = _as_firestore(delivered)
+
+    def find_issue_report(self, order_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return copy.deepcopy(self.documents.get(f"issue_reports/{order_id}"))
+
+    def add_issue_report(self, document: dict[str, Any]) -> None:
+        check("issue_reports", document)
+        path = f"issue_reports/{document['order_id']}"
+        with self._lock:
+            if path in self.documents:
+                raise ReportExists(document["order_id"])
+            self.documents[path] = _as_firestore(document)
 
     def find_profile(self, customer_id: str) -> dict[str, Any] | None:
         with self._lock:
